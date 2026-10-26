@@ -2,7 +2,7 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.klipora" path="/org/gnome/shell/extensions/klipora/">
     <key name="toggle-clipboard-picker" type="as">
-      <default><![CDATA[['<Super>v']]]></default>
+      <default><![CDATA[[]]]></default>
       <summary>Toggle Klipora Picker</summary>
       <description>Keybinding to toggle the clipboard picker overlay.</description>
     </key>

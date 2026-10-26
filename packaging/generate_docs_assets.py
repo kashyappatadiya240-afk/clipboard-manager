@@ -13,7 +13,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk
 from PIL import Image, ImageDraw
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent

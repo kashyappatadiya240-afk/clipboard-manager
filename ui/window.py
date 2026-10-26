@@ -1,5 +1,4 @@
 import logging
-from typing import List, Optional
 
 import gi
 
@@ -22,17 +21,19 @@ class ClipboardWindow(Adw.ApplicationWindow):
     def __init__(
         self,
         database: ClipboardDatabase,
-        monitor: Optional[ClipboardMonitor] = None,
+        monitor: ClipboardMonitor | None = None,
         *args,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self.database = database
         self.monitor = monitor
-        self._items: List[ClipboardItem] = []
+        self._items: list[ClipboardItem] = []
         self._rows: dict[int, ClipboardRow] = {}
         self._current_query: str = ""
-        self._search_debounce_id: Optional[int] = None
+        self._search_debounce_id: int | None = None
+        self._recovery_dialog_open: bool = False
+        self._recovery_dialog = None
 
         self.set_title("Klipora")
         self.set_default_size(540, 680)
@@ -245,12 +246,80 @@ class ClipboardWindow(Adw.ApplicationWindow):
     def present_history(self) -> None:
         """Brings the clipboard history window to the foreground with initial focus."""
         logger.info("Presenting clipboard history window...")
+        self._check_pending_recovery_warning()
         self.set_visible(True)
         self.present()
         surface = self.get_surface()
         if surface and isinstance(surface, Gdk.Toplevel):
             surface.focus(Gdk.CURRENT_TIME)
         self.focus_search_or_list()
+
+    def _check_pending_recovery_warning(self) -> None:
+        """Informs the user if a fresh database was created and prior records were unrecoverable."""
+        if getattr(self, "_recovery_dialog_open", False):
+            return
+
+        try:
+            backup_path = self.database.get_pending_recovery_warning()
+            if not backup_path:
+                return
+
+            heading = "Previous History Preserved (Not Recovered)"
+            body = (
+                "Previous clipboard history could not be read and may be missing from the active list.\n\n"
+                f"A complete copy of your previous database was safely preserved to:\n{backup_path}\n\n"
+                "Please retain this backup if you wish to attempt manual recovery or forensic inspection."
+            )
+
+            def _on_response(dlg, result):
+                try:
+                    if isinstance(result, str):
+                        response = result
+                    elif hasattr(dlg, "choose_finish"):
+                        try:
+                            response = dlg.choose_finish(result)
+                        except Exception:
+                            response = str(result)
+                    else:
+                        response = str(result)
+
+                    if response == "ok":
+                        self.database.clear_pending_recovery_warning()
+                    else:
+                        logger.info(
+                            "Recovery warning dialog dismissed without acknowledgement (response: %s); warning remains pending",
+                            response,
+                        )
+                except Exception as e:
+                    logger.warning("Failed processing recovery warning response: %s", e)
+                finally:
+                    self._recovery_dialog_open = False
+                    self._recovery_dialog = None
+
+            if getattr(Adw, "AlertDialog", None):
+                self._recovery_dialog_open = True
+                dialog = Adw.AlertDialog(heading=heading, body=body)
+                dialog.add_response("ok", "I Understand")
+                dialog.set_default_response("ok")
+                dialog.set_close_response("close")
+                self._recovery_dialog = dialog
+                dialog.choose(self, None, _on_response)
+            elif getattr(Adw, "MessageDialog", None):
+                self._recovery_dialog_open = True
+                dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
+                dialog.add_response("ok", "I Understand")
+                dialog.set_default_response("ok")
+                dialog.set_close_response("close")
+                self._recovery_dialog = dialog
+                dialog.connect("response", _on_response)
+                dialog.show()
+            else:
+                self.show_toast(f"History reset. Preserved backup at: {backup_path}")
+                self.database.clear_pending_recovery_warning()
+        except Exception as e:
+            self._recovery_dialog_open = False
+            self._recovery_dialog = None
+            logger.warning("Failed to display recovery warning dialog: %s", e)
 
         # Non-blocking background sync so window presentation is instant and silky smooth
         def _deferred_sync():
@@ -486,6 +555,21 @@ class ClipboardWindow(Adw.ApplicationWindow):
                 for it in self._items
             ):
                 return
+
+        # Prevent duplicate text cards in UI by content
+        if item.content_type == "text" and item.content:
+            existing_text = next(
+                (it for it in self._items if it.content_type == "text" and it.content == item.content),
+                None,
+            )
+            if existing_text:
+                if existing_text.id == item.id:
+                    return
+                # Remove older duplicate row from UI so only the latest is displayed
+                old_row = self._rows.pop(existing_text.id, None)
+                if old_row:
+                    self.list_box.remove(old_row)
+                self._items = [it for it in self._items if it.id != existing_text.id]
 
         self._items.append(item)
         self._sort_items()

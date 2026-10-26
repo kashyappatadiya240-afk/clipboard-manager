@@ -2,8 +2,15 @@
 import ctypes
 import logging
 import os
+import pathlib
 import signal
 import sys
+
+# Ensure application-specific vendor directory is prioritized before system packages
+_vendor_dir = pathlib.Path(__file__).resolve().parent / "vendor"
+if _vendor_dir.is_dir():
+    sys.path.insert(0, str(_vendor_dir))
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -16,11 +23,11 @@ except ImportError:
     GLibUnix = None
 
 from clipboard.autostart import ensure_autostart
-from clipboard.database import ClipboardDatabase
+from clipboard.database import ClipboardDatabase, DatabaseLockError
 from clipboard.models import ClipboardItem
 from clipboard.monitor import ClipboardMonitor
-from clipboard.screenshot_monitor import ScreenshotMonitor
 from clipboard.picker_service import PickerDBusService
+from clipboard.screenshot_monitor import ScreenshotMonitor
 from clipboard.shortcut import register_global_shortcut
 from ui.window import ClipboardWindow
 
@@ -37,15 +44,15 @@ def set_process_title(title: str = "klipora") -> None:
         import setproctitle
 
         setproctitle.setproctitle(title)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("setproctitle failed: %s", e)
 
     try:
         libc = ctypes.CDLL(None)
         # PR_SET_NAME = 15
         libc.prctl(15, title.encode("utf-8"), 0, 0, 0)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug("prctl PR_SET_NAME failed: %s", e)
 
 
 class ClipboardApp(Adw.Application):
@@ -61,11 +68,20 @@ class ClipboardApp(Adw.Application):
         self.screenshot_monitor = None
         self.picker_service = None
         self._is_held = False
+        self._startup_failed = False
 
     def do_startup(self):
         Adw.Application.do_startup(self)
         logger.info("Application starting up...")
-        self.database.initialize()
+        try:
+            self.database.initialize()
+        except DatabaseLockError as e:
+            logger.error("Could not acquire database lock: %s", e)
+            print(f"Error: {e}", file=sys.stderr)
+            self._startup_failed = True
+            self.quit()
+            return
+
         ensure_autostart()
         self.monitor = ClipboardMonitor(
             database=self.database,
@@ -112,11 +128,15 @@ class ClipboardApp(Adw.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_signal)
 
     def do_activate(self):
+        if self._startup_failed:
+            return
         logger.info("Application activated, presenting clipboard history window...")
         self.show_clipboard_history()
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:
         """Handles command line; --background starts the monitor without showing the window."""
+        if self._startup_failed:
+            return 1
         args = command_line.get_arguments()
         if not any(arg in ("--background", "-b") for arg in args[1:]):
             self.activate()
@@ -170,7 +190,10 @@ def main():
         print("Klipora is already running. Showing existing window.")
     else:
         print("Klipora started. Press Super+V to open clipboard history.")
-    return app.run(sys.argv)
+    status = app.run(sys.argv)
+    if app._startup_failed:
+        return 1
+    return status
 
 
 if __name__ == "__main__":

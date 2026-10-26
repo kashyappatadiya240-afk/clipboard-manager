@@ -245,6 +245,16 @@ export default class KliporaExtension extends Extension {
     }
 
     toggle() {
+        try {
+            const app = Shell.AppSystem.get_default().lookup_app('com.kashyap.Klipora.desktop');
+            if (app) {
+                app.activate();
+                return;
+            }
+        } catch (e) {
+            console.error('[Klipora] Failed to activate native app:', e);
+        }
+
         if (this._container && this._container.visible) {
             this.hide();
         } else {

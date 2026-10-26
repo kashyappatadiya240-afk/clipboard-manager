@@ -1,8 +1,7 @@
-import io
 import logging
 import pathlib
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Callable, Optional
 
 import gi
 
@@ -12,6 +11,7 @@ gi.require_version("Pango", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango
 from PIL import Image
 
+from clipboard.image_utils import SAFE_IMAGE_FORMATS
 from clipboard.models import ClipboardItem
 
 logger = logging.getLogger(__name__)
@@ -21,10 +21,10 @@ _THUMBNAIL_CACHE: dict[str, Gdk.Texture] = {}
 
 
 def get_thumbnail_texture(
-    image_path: Optional[str],
+    image_path: str | None,
     max_width: int = 360,
     max_height: int = 160,
-) -> Optional[Gdk.Texture]:
+) -> Gdk.Texture | None:
     """Generates and caches a bounded aspect-ratio-preserving thumbnail texture."""
     if not image_path:
         return None
@@ -37,10 +37,17 @@ def get_thumbnail_texture(
         if not p.exists():
             return None
 
-        with Image.open(p) as img:
+        # Guard against oversized files on disk
+        if p.stat().st_size > 20 * 1024 * 1024:
+            return None
+
+        with Image.open(p, formats=SAFE_IMAGE_FORMATS) as img:
+            if img.width <= 0 or img.height <= 0 or img.width * img.height > 16_777_216:
+                return None
             # Create bounded thumbnail preserving original aspect ratio without upscaling
             img = img.convert("RGBA")
-            img.thumbnail((max_width, max_height), Image.Resampling.BILINEAR)
+            resample_mode = getattr(Image, "Resampling", Image).BILINEAR
+            img.thumbnail((max_width, max_height), resample_mode)
             w, h = img.size
             raw_bytes = img.tobytes()
             gbytes = GLib.Bytes.new(raw_bytes)
@@ -52,7 +59,7 @@ def get_thumbnail_texture(
         return None
 
 
-def clear_thumbnail_cache(image_path: Optional[str] = None) -> None:
+def clear_thumbnail_cache(image_path: str | None = None) -> None:
     """Evicts a specific image or all images from the in-memory thumbnail cache."""
     if image_path:
         _THUMBNAIL_CACHE.pop(image_path, None)
@@ -84,7 +91,7 @@ def format_timestamp(iso_str: str) -> str:
 
 
 def create_visual_preview(
-    content: Optional[str],
+    content: str | None,
     max_lines: int = 3,
     chars_per_line: int = 65,
 ) -> str:
@@ -103,8 +110,10 @@ def create_visual_preview(
     collected = []
     lines_used = 0
     has_more = False
+    last_idx = -1
 
-    for i, line in enumerate(raw_lines):
+    for idx, line in enumerate(raw_lines):
+        last_idx = idx
         remaining_budget = max_lines - lines_used
         if remaining_budget <= 0:
             has_more = True
@@ -128,7 +137,7 @@ def create_visual_preview(
                 has_more = True
                 break
 
-    if i < len(raw_lines) - 1:
+    if last_idx < len(raw_lines) - 1:
         has_more = True
 
     preview = "\n".join(collected)
@@ -144,16 +153,16 @@ class ClipboardRow(Gtk.ListBoxRow):
     def __init__(
         self,
         item: ClipboardItem,
-        on_toggle_pin: Optional[Callable[[ClipboardItem], None]] = None,
-        on_delete: Optional[Callable[[ClipboardItem], None]] = None,
-        on_copy: Optional[Callable[[ClipboardItem], None]] = None,
+        on_toggle_pin: Callable[[ClipboardItem], None] | None = None,
+        on_delete: Callable[[ClipboardItem], None] | None = None,
+        on_copy: Callable[[ClipboardItem], None] | None = None,
     ):
         super().__init__()
         self.item = item
         self.on_toggle_pin = on_toggle_pin
         self.on_delete = on_delete
         self.on_copy = on_copy
-        self._feedback_timer_id: Optional[int] = None
+        self._feedback_timer_id: int | None = None
 
         self._is_hovered: bool = False
         self._is_focused: bool = False
@@ -298,8 +307,8 @@ class ClipboardRow(Gtk.ListBoxRow):
         main_box.append(header_box)
 
         # 2. Content presentation (Image thumbnail in neutral frame or 3-line text preview)
-        self.texture: Optional[Gdk.Texture] = None
-        self.picture: Optional[Gtk.Picture] = None
+        self.texture: Gdk.Texture | None = None
+        self.picture: Gtk.Picture | None = None
 
         if item.content_type == "image":
             image_frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)

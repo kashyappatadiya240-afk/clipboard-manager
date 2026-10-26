@@ -11,6 +11,13 @@ ICONS_DIR="$HOME/.local/share/icons"
 
 echo "=== Uninstalling Klipora from $HOME/.local ==="
 
+# 0. Terminate running background processes belonging specifically to this installation
+CURRENT_UID="$(id -u)"
+ESCAPED_APP="$(printf '%s' "$APP_DIR/app.py" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g')"
+pkill -u "$CURRENT_UID" -f "(^|[ /])python[0-9.]*([[:space:]]+-[a-zA-Z0-9]+)*[[:space:]]+$ESCAPED_APP([[:space:]]|$)" 2>/dev/null || true
+ESCAPED_BIN="$(printf '%s' "$BIN_DIR/klipora" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g')"
+pkill -u "$CURRENT_UID" -f "(^|[ /])(bash[[:space:]]+|sh[[:space:]]+)?$ESCAPED_BIN([[:space:]]|$)" 2>/dev/null || true
+
 # 1. Remove binary (current and legacy names: clipnova, clipshelf, ubuntu-clipboard).
 rm -f "$BIN_DIR/klipora" "$BIN_DIR/clipnova" "$BIN_DIR/clipshelf" "$BIN_DIR/ubuntu-clipboard"
 
@@ -29,7 +36,16 @@ find "$ICONS_DIR" -name "com.kashyap.ClipNova.*" -delete 2>/dev/null || true
 find "$ICONS_DIR" -name "com.kashyap.ClipShelf.*" -delete 2>/dev/null || true
 find "$ICONS_DIR" -name "com.kashyap.UbuntuClipboard.*" -delete 2>/dev/null || true
 
-# 6. Update caches
+# 6. Disable and remove GNOME Shell extension
+EXT_DIR="$HOME/.local/share/gnome-shell/extensions/klipora@kashyap.com"
+if [ -d "$EXT_DIR" ]; then
+    if which gnome-extensions >/dev/null 2>&1; then
+        gnome-extensions disable klipora@kashyap.com 2>/dev/null || true
+    fi
+    rm -rf "$EXT_DIR"
+fi
+
+# 7. Update caches
 if which update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DESKTOP_DIR" || true
 fi

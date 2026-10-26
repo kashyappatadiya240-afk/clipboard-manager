@@ -1,5 +1,6 @@
 # Python dependencies for Klipora
 # Note: Requires system libraries (GTK4, Libadwaita, GObject Introspection, Cairo)
-PyGObject>=3.46.0
-Pillow>=10.0.0
+PyGObject>=3.42.0
+Pillow>=12.3.0; python_version < "3.11"
+Pillow>=13.0.0; python_version >= "3.11"
 setproctitle>=1.3.0

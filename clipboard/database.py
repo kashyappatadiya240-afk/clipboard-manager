@@ -1,12 +1,24 @@
+import fcntl
 import logging
-from datetime import datetime, timezone
+import os
 import pathlib
 import sqlite3
-from typing import List, Optional
+
+try:
+    from datetime import UTC, datetime
+except ImportError:
+    from datetime import datetime, timezone
+    UTC = timezone.utc
 
 from clipboard.models import ClipboardItem
 
 logger = logging.getLogger(__name__)
+
+
+class DatabaseLockError(RuntimeError):
+    """Raised when the database lock cannot be acquired because another instance is running."""
+
+    pass
 
 
 def get_default_db_path() -> pathlib.Path:
@@ -21,12 +33,25 @@ def get_default_db_path() -> pathlib.Path:
             if (old_dir / "clipboard.db").exists():
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
+                    try:
+                        target.parent.chmod(0o700)
+                    except OSError:
+                        pass
                     import shutil
 
                     shutil.copy2(old_dir / "clipboard.db", target)
+                    try:
+                        target.chmod(0o600)
+                    except OSError:
+                        pass
                     old_images = old_dir / "images"
                     if old_images.exists():
-                        shutil.copytree(old_images, target.parent / "images", dirs_exist_ok=True)
+                        target_images = target.parent / "images"
+                        shutil.copytree(old_images, target_images, dirs_exist_ok=True)
+                        try:
+                            target_images.chmod(0o700)
+                        except OSError:
+                            pass
                     break
                 except Exception as e:
                     logger.warning("Could not auto-migrate legacy clipboard db: %s", e)
@@ -39,19 +64,130 @@ class ClipboardDatabase:
     MAX_UNPINNED_ITEMS: int = 20
     MAX_PINNED_ITEMS: int = 10
 
-    def __init__(self, db_path: Optional[pathlib.Path] = None):
+    def __init__(self, db_path: pathlib.Path | None = None):
         self.db_path = db_path if db_path is not None else get_default_db_path()
         self.images_dir = self.db_path.parent / "images"
-        self._conn: Optional[sqlite3.Connection] = None
+        self._conn: sqlite3.Connection | None = None
         self._content_is_not_null: bool = False
+        self.is_corrupted: bool = False
+        self.recovery_status: str = "uninitialized"
+        self._lock_file = None
+        self._lock_path = self.db_path.parent / f"{self.db_path.name}.lock"
+
+    def _acquire_database_lock(self) -> None:
+        """Acquires a kernel-level advisory lock (flock) on the database lock file."""
+        if self._lock_file is not None:
+            return
+
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        flags = os.O_RDWR | os.O_CREAT
+        try:
+            fd = os.open(str(self._lock_path), flags, 0o600)
+            f = open(fd, "r+", encoding="utf-8")
+        except OSError as e:
+            logger.error("Failed to open lock file %s: %s", self._lock_path, e)
+            raise DatabaseLockError(f"Could not open database lock file {self._lock_path}: {e}") from e
+
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, OSError) as e:
+            f.close()
+            holder_info = ""
+            try:
+                with open(self._lock_path, encoding="utf-8") as rf:
+                    holder_info = rf.read().strip().replace("\n", " ")
+            except OSError:
+                pass
+            msg = f"Another instance of Klipora is currently accessing the database at {self.db_path}"
+            if holder_info:
+                msg += f" ({holder_info})"
+            logger.warning(msg)
+            raise DatabaseLockError(msg) from e
+
+        try:
+            self._lock_path.chmod(0o600)
+        except OSError:
+            pass
+
+        try:
+            f.seek(0)
+            f.truncate()
+            iso_now = datetime.now(UTC).isoformat()
+            f.write(f"pid={os.getpid()}\ntime={iso_now}\npath={self.db_path}\n")
+            f.flush()
+        except OSError:
+            pass
+
+        self._lock_file = f
+
+    def _release_database_lock(self) -> None:
+        """Releases the kernel-level advisory lock."""
+        if self._lock_file is not None:
+            try:
+                fcntl.flock(self._lock_file.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                self._lock_file.close()
+            except OSError:
+                pass
+            self._lock_file = None
 
     def initialize(self) -> None:
-        """Ensures storage directory exists, initializes SQLite schema, and safely migrates."""
+        """Ensures storage directory exists, acquires lock, initializes SQLite schema, and safely migrates."""
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self.images_dir.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
-            self._conn.row_factory = sqlite3.Row
+            self.db_path.parent.chmod(0o700)
+        except OSError:
+            pass
+
+        self._acquire_database_lock()
+
+        self.images_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.images_dir.chmod(0o700)
+        except OSError:
+            pass
+
+        # If database file already exists and is non-empty, test integrity before DDL operations
+        if self.db_path.exists() and self.db_path.stat().st_size > 0:
+            needs_recovery = False
+            # Check SQLite 16-byte magic header first to prevent sqlite3 from deleting sidecars on corrupt header
+            try:
+                with open(self.db_path, "rb") as f:
+                    magic_header = f.read(16)
+                if magic_header != b"SQLite format 3\x00":
+                    needs_recovery = True
+            except OSError:
+                needs_recovery = True
+
+            if not needs_recovery:
+                try:
+                    probe_uri = f"file:{self.db_path.resolve()}?mode=ro"
+                    probe_conn = sqlite3.connect(probe_uri, uri=True, check_same_thread=False)
+                    res = probe_conn.execute("PRAGMA quick_check;").fetchone()
+                    probe_conn.close()
+                    if not (res and res[0] == "ok"):
+                        needs_recovery = True
+                except (sqlite3.DatabaseError, OSError) as e:
+                    logger.warning("Existing database file is unreadable or malformed: %s", e)
+                    needs_recovery = True
+
+            if needs_recovery:
+                logger.warning("Initiating conservative SQLite corruption recovery for %s...", self.db_path)
+                self._quarantine_and_recover()
+
+        try:
+            if self._conn is None:
+                self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+                self._conn.row_factory = sqlite3.Row
+
+            try:
+                if self.db_path.exists():
+                    self.db_path.chmod(0o600)
+            except OSError:
+                pass
+
             with self._conn:
                 self._conn.execute(
                     """
@@ -106,16 +242,296 @@ class ClipboardDatabase:
                     """
                 )
 
+            # Ensure strict 0600 permissions on existing images
+            if self.images_dir.exists():
+                for img_file in self.images_dir.glob("*.png"):
+                    try:
+                        img_file.chmod(0o600)
+                    except OSError:
+                        pass
+
             # Clean up any unreferenced image files
             self.cleanup_orphaned_images()
             # Remove any identical duplicate images
             self.deduplicate_images()
+            # Remove any identical duplicate text items
+            self.deduplicate_text()
             # Enforce FIFO unpinned limit on existing database records
             self.enforce_unpinned_limit()
+            if self.check_integrity():
+                if self.recovery_status != "recovered":
+                    self.recovery_status = "healthy"
+                self.is_corrupted = False
+            else:
+                self.is_corrupted = True
+                logger.warning("Database quick_check reported inconsistencies at %s", self.db_path)
             logger.info("Database initialized successfully at: %s", self.db_path)
         except sqlite3.Error as e:
             logger.error("Failed to initialize database: %s", e)
+            recovered = self._quarantine_and_recover()
+            if recovered:
+                return self.initialize()
+            self.is_corrupted = True
             raise
+
+    def check_integrity(self) -> bool:
+        """Runs SQLite PRAGMA quick_check to verify database consistency."""
+        if self._conn is None:
+            return False
+        try:
+            cursor = self._conn.execute("PRAGMA quick_check;")
+            row = cursor.fetchone()
+            return bool(row and row[0] == "ok")
+        except sqlite3.Error as e:
+            logger.error("SQLite integrity check failed: %s", e)
+            return False
+
+    def _quarantine_and_recover(self) -> bool:
+        """Conservatively quarantines a corrupted database and attempts recovery.
+
+        1. Closes any open connection to release file locks.
+        2. Preserves the original database and sidecar files to clipboard.corrupt.<timestamp>.db.
+        3. Attempts row-by-row salvaging into a fresh candidate database.
+        4. Validates the candidate database with PRAGMA quick_check.
+        5. If valid, replaces the corrupted database atomically and reconnects.
+        6. If recovery fails, marks the database as corrupted and disables write operations,
+           keeping the preserved copy intact for user inspection.
+        """
+        self.is_corrupted = True
+        self.recovery_status = "corruption_detected"
+
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception as e:
+                logger.debug("Error closing connection during corruption recovery: %s", e)
+            finally:
+                self._conn = None
+
+        if not self.db_path.exists():
+            self.recovery_status = "missing_database"
+            return False
+
+        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        base_name = f"{self.db_path.stem}.corrupt.{ts}"
+        corrupt_backup = self.db_path.parent / f"{base_name}{self.db_path.suffix}"
+        counter = 1
+        while (
+            corrupt_backup.exists()
+            or any(
+                pathlib.Path(f"{corrupt_backup}{sfx}").exists()
+                for sfx in ["-wal", "-shm", "-journal"]
+            )
+        ):
+            corrupt_backup = self.db_path.parent / f"{base_name}_{counter}{self.db_path.suffix}"
+            counter += 1
+
+        try:
+            import shutil
+
+            shutil.copy2(self.db_path, corrupt_backup)
+            try:
+                corrupt_backup.chmod(0o600)
+            except OSError:
+                pass
+
+            # Preserve sidecar files if present
+            for suffix in ["-wal", "-shm", "-journal"]:
+                sidecar = pathlib.Path(f"{self.db_path}{suffix}")
+                if sidecar.exists():
+                    sidecar_backup = pathlib.Path(f"{corrupt_backup}{suffix}")
+                    try:
+                        shutil.copy2(sidecar, sidecar_backup)
+                        sidecar_backup.chmod(0o600)
+                    except OSError:
+                        pass
+
+            logger.critical(
+                "Database corruption detected! Preserved original database to %s",
+                corrupt_backup,
+            )
+        except Exception as e:
+            logger.error("Failed to preserve corrupted database copy: %s", e)
+            self.recovery_status = "quarantine_failed"
+            return False
+
+        # Attempt recovery into a candidate database
+        recovery_tmp = self.db_path.parent / f"{self.db_path.stem}.recovery_tmp.db"
+        if recovery_tmp.exists():
+            try:
+                recovery_tmp.unlink()
+            except OSError:
+                pass
+
+        recovered = False
+        try:
+            cand_conn = sqlite3.connect(str(recovery_tmp))
+            try:
+                recovery_tmp.chmod(0o600)
+            except OSError:
+                pass
+
+            cand_conn.row_factory = sqlite3.Row
+            with cand_conn:
+                cand_conn.execute(
+                    """
+                    CREATE TABLE clipboard_items (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        content TEXT,
+                        content_type TEXT NOT NULL DEFAULT 'text',
+                        created_at TEXT NOT NULL,
+                        is_pinned INTEGER NOT NULL DEFAULT 0,
+                        image_path TEXT,
+                        image_hash TEXT
+                    );
+                    """
+                )
+                cand_conn.execute(
+                    """
+                    CREATE TABLE deleted_hashes (
+                        item_hash TEXT PRIMARY KEY,
+                        deleted_at TEXT NOT NULL
+                    );
+                    """
+                )
+                cand_conn.execute(
+                    """
+                    CREATE TABLE app_settings (
+                        key TEXT PRIMARY KEY,
+                        value TEXT NOT NULL
+                    );
+                    """
+                )
+
+            salvaged_items = 0
+            had_row_error = False
+            try:
+                # Only attempt SQLite read if corrupt backup starts with valid SQLite format header
+                has_valid_header = False
+                try:
+                    with open(corrupt_backup, "rb") as bf:
+                        has_valid_header = bf.read(16) == b"SQLite format 3\x00"
+                except OSError:
+                    has_valid_header = False
+
+                if has_valid_header:
+                    src_uri = f"file:{corrupt_backup.resolve()}?mode=ro"
+                    src_conn = sqlite3.connect(src_uri, uri=True)
+                    src_conn.row_factory = sqlite3.Row
+
+                    # Salvage app_settings
+                    try:
+                        settings_rows = src_conn.execute("SELECT key, value FROM app_settings").fetchall()
+                        with cand_conn:
+                            cand_conn.executemany("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", settings_rows)
+                    except Exception as e:
+                        logger.debug("Could not salvage app_settings: %s", e)
+
+                    # Salvage deleted_hashes
+                    try:
+                        hash_rows = src_conn.execute("SELECT item_hash, deleted_at FROM deleted_hashes").fetchall()
+                        with cand_conn:
+                            cand_conn.executemany("INSERT OR IGNORE INTO deleted_hashes (item_hash, deleted_at) VALUES (?, ?)", hash_rows)
+                    except Exception as e:
+                        logger.debug("Could not salvage deleted_hashes: %s", e)
+
+                    # Salvage clipboard_items row by row
+                    salvaged_items = 0
+                    try:
+                        cursor = src_conn.execute(
+                            "SELECT content, content_type, created_at, is_pinned, image_path, image_hash FROM clipboard_items ORDER BY id ASC"
+                        )
+                        for row in cursor:
+                            try:
+                                with cand_conn:
+                                    cand_conn.execute(
+                                        """
+                                        INSERT INTO clipboard_items (content, content_type, created_at, is_pinned, image_path, image_hash)
+                                        VALUES (?, ?, ?, ?, ?, ?)
+                                        """,
+                                        (
+                                            row["content"],
+                                            row["content_type"],
+                                            row["created_at"],
+                                            row["is_pinned"],
+                                            row["image_path"],
+                                            row["image_hash"],
+                                        ),
+                                    )
+                                salvaged_items += 1
+                            except Exception as row_err:
+                                had_row_error = True
+                                logger.debug("Skipping unreadable or invalid row during database salvage: %s", row_err)
+                                continue
+                    except Exception as e:
+                        had_row_error = True
+                        logger.debug("Error during row iteration on corrupt db: %s", e)
+
+                    src_conn.close()
+                    logger.info("Salvaged %d items from damaged database", salvaged_items)
+            except Exception as e:
+                logger.warning("Could not read records from corrupt database file: %s", e)
+
+            # Validate the candidate database
+            check_row = cand_conn.execute("PRAGMA quick_check;").fetchone()
+            if check_row and check_row[0] == "ok":
+                recovered = True
+                had_salvage_loss = (salvaged_items == 0) or had_row_error
+                if had_salvage_loss:
+                    try:
+                        with cand_conn:
+                            cand_conn.execute(
+                                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('pending_recovery_warning', ?)",
+                                (str(corrupt_backup),),
+                            )
+                    except Exception as e:
+                        logger.debug("Failed to record pending recovery warning: %s", e)
+            cand_conn.close()
+        except Exception as e:
+            logger.error("Error during database recovery processing: %s", e)
+            recovered = False
+
+        if recovered:
+            try:
+                for suffix in ["-wal", "-shm", "-journal"]:
+                    sidecar = pathlib.Path(f"{self.db_path}{suffix}")
+                    if sidecar.exists():
+                        try:
+                            sidecar.unlink()
+                        except OSError:
+                            pass
+
+                recovery_tmp.replace(self.db_path)
+                try:
+                    self.db_path.chmod(0o600)
+                except OSError:
+                    pass
+
+                self.is_corrupted = False
+                self.recovery_status = "recovered"
+                logger.info(
+                    "Database successfully recovered to %s. Original preserved at %s",
+                    self.db_path,
+                    corrupt_backup,
+                )
+                return True
+            except Exception as e:
+                logger.error("Failed to activate recovered database: %s", e)
+                self.recovery_status = "recovery_activation_failed"
+                return False
+        else:
+            if recovery_tmp.exists():
+                try:
+                    recovery_tmp.unlink()
+                except OSError:
+                    pass
+            self.is_corrupted = True
+            self.recovery_status = "recovery_failed"
+            logger.error(
+                "Database recovery failed. Original file preserved at %s. Writes disabled.",
+                corrupt_backup,
+            )
+            return False
 
     def get_pinned_count(self) -> int:
         """Returns the current number of pinned items."""
@@ -151,9 +567,9 @@ class ClipboardDatabase:
 
     def enforce_unpinned_limit(
         self,
-        max_count: Optional[int] = None,
-        exclude_id: Optional[int] = None,
-    ) -> List[int]:
+        max_count: int | None = None,
+        exclude_id: int | None = None,
+    ) -> list[int]:
         """Enforces FIFO limitation on unpinned items.
 
         Deletes the oldest unpinned items exceeding max_count from the database
@@ -202,10 +618,13 @@ class ClipboardDatabase:
         content: str,
         content_type: str = "text",
         is_pinned: bool = False,
-    ) -> Optional[ClipboardItem]:
+    ) -> ClipboardItem | None:
         """Inserts a new text clipboard item into SQLite using parameterized query."""
-        if self._conn is None:
-            logger.error("Database is not initialized")
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
+            return None
+
+        if not content or (content_type == "text" and not content.strip()):
             return None
 
         if is_pinned and self.get_pinned_count() >= self.MAX_PINNED_ITEMS:
@@ -215,10 +634,43 @@ class ClipboardDatabase:
             )
             is_pinned = False
 
-        created_at = datetime.now(timezone.utc).isoformat()
+        created_at = datetime.now(UTC).isoformat()
         pinned_val = 1 if is_pinned else 0
         try:
             with self._conn:
+                if content_type == "text":
+                    cursor = self._conn.execute(
+                        """
+                        SELECT id, content, content_type, created_at, is_pinned, image_path, image_hash
+                        FROM clipboard_items
+                        WHERE content_type = 'text' AND content = ?
+                        ORDER BY is_pinned DESC, id DESC
+                        LIMIT 1
+                        """,
+                        (content,),
+                    )
+                    existing = cursor.fetchone()
+                    if existing:
+                        # If existing item is pinned, preserve its pinned state and avoid duplicates
+                        if existing["is_pinned"]:
+                            logger.info("Identical text item already pinned (id=%d); skipping duplicate", existing["id"])
+                            return None
+
+                        # If not pinned, check if it's already the most recent item in the database
+                        latest_cursor = self._conn.execute(
+                            "SELECT id FROM clipboard_items ORDER BY id DESC LIMIT 1"
+                        )
+                        latest_row = latest_cursor.fetchone()
+                        if latest_row and latest_row["id"] == existing["id"]:
+                            logger.info("Text item already latest in history (id=%d); skipping duplicate", existing["id"])
+                            return None
+
+                        # Item exists in older history: remove older duplicate(s) so only one copy exists
+                        self._conn.execute(
+                            "DELETE FROM clipboard_items WHERE content_type = 'text' AND content = ? AND is_pinned = 0",
+                            (content,),
+                        )
+
                 cursor = self._conn.execute(
                     """
                     INSERT INTO clipboard_items (content, content_type, created_at, is_pinned, image_path, image_hash)
@@ -263,7 +715,7 @@ class ClipboardDatabase:
         if self._conn is None or not item_hash:
             return
         try:
-            now_iso = datetime.now(timezone.utc).isoformat()
+            now_iso = datetime.now(UTC).isoformat()
             with self._conn:
                 self._conn.execute(
                     "INSERT OR IGNORE INTO deleted_hashes (item_hash, deleted_at) VALUES (?, ?)",
@@ -286,7 +738,7 @@ class ClipboardDatabase:
             logger.debug("Error checking deleted hash: %s", e)
             return False
 
-    def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
+    def get_setting(self, key: str, default: str | None = None) -> str | None:
         """Gets an application setting value from the app_settings table."""
         if self._conn is None:
             return default
@@ -302,7 +754,7 @@ class ClipboardDatabase:
 
     def set_setting(self, key: str, value: str) -> None:
         """Sets an application setting value in the app_settings table."""
-        if self._conn is None:
+        if self._conn is None or self.is_corrupted:
             return
         try:
             with self._conn:
@@ -312,6 +764,21 @@ class ClipboardDatabase:
                 )
         except sqlite3.Error as e:
             logger.debug("Error setting %s: %s", key, e)
+
+    def get_pending_recovery_warning(self) -> str | None:
+        """Returns pending recovery backup path if prior history could not be salvaged."""
+        return self.get_setting("pending_recovery_warning")
+
+    def clear_pending_recovery_warning(self) -> None:
+        """Clears the pending recovery warning flag to prevent repeated user notifications."""
+        if self._conn is not None:
+            try:
+                with self._conn:
+                    self._conn.execute(
+                        "DELETE FROM app_settings WHERE key = 'pending_recovery_warning';"
+                    )
+            except Exception as e:
+                logger.debug("Failed to clear pending recovery warning: %s", e)
 
     def deduplicate_images(self) -> int:
         """Removes any older duplicate image entries sharing identical image_hash.
@@ -361,16 +828,58 @@ class ClipboardDatabase:
             logger.debug("Deduplication error: %s", e)
             return 0
 
+    def deduplicate_text(self) -> int:
+        """Removes any older duplicate text entries sharing identical content.
+        Preserves pinned items and the newest instance.
+        Returns the number of duplicates removed.
+        """
+        if self._conn is None:
+            return 0
+        try:
+            cursor = self._conn.execute(
+                """
+                SELECT id FROM clipboard_items
+                WHERE content_type = 'text' AND content IS NOT NULL AND content != ''
+                AND id NOT IN (
+                    SELECT id FROM (
+                        SELECT id, ROW_NUMBER() OVER (
+                            PARTITION BY content
+                            ORDER BY is_pinned DESC, id DESC
+                        ) as rn
+                        FROM clipboard_items
+                        WHERE content_type = 'text' AND content IS NOT NULL AND content != ''
+                    ) WHERE rn = 1
+                )
+                """
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                return 0
+
+            removed = 0
+            with self._conn:
+                for row in rows:
+                    dup_id = row["id"]
+                    self._conn.execute("DELETE FROM clipboard_items WHERE id = ?", (dup_id,))
+                    removed += 1
+
+            if removed > 0:
+                logger.info("Removed %d duplicate text items from database", removed)
+            return removed
+        except sqlite3.Error as e:
+            logger.debug("Text deduplication error: %s", e)
+            return 0
+
     def add_image_item(
         self,
         png_data: bytes,
         image_hash: str,
         is_pinned: bool = False,
-        created_at: Optional[str] = None,
-    ) -> Optional[ClipboardItem]:
+        created_at: str | None = None,
+    ) -> ClipboardItem | None:
         """Inserts an image item into SQLite and saves the normalized PNG file."""
-        if self._conn is None:
-            logger.error("Database is not initialized")
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
             return None
 
         # Prevent duplicate insertion of identical image
@@ -386,13 +895,13 @@ class ClipboardDatabase:
             is_pinned = False
 
         if not created_at:
-            created_at = datetime.now(timezone.utc).isoformat()
+            created_at = datetime.now(UTC).isoformat()
         pinned_val = 1 if is_pinned else 0
         # If legacy schema had NOT NULL on content, store empty string; otherwise NULL
         content_val = "" if self._content_is_not_null else None
 
-        item_id: Optional[int] = None
-        file_path: Optional[pathlib.Path] = None
+        item_id: int | None = None
+        file_path: pathlib.Path | None = None
 
         try:
             with self._conn:
@@ -410,6 +919,11 @@ class ClipboardDatabase:
 
             with open(file_path, "wb") as f:
                 f.write(png_data)
+
+            try:
+                file_path.chmod(0o600)
+            except OSError:
+                pass
 
             with self._conn:
                 self._conn.execute(
@@ -445,7 +959,7 @@ class ClipboardDatabase:
                     pass
             return None
 
-    def get_items(self, limit: int = 100) -> List[ClipboardItem]:
+    def get_items(self, limit: int = 100) -> list[ClipboardItem]:
         """Retrieves clipboard items with pinned items first, then newest unpinned items."""
         if self._conn is None:
             logger.error("Database is not initialized")
@@ -478,7 +992,7 @@ class ClipboardDatabase:
             logger.error("Database error retrieving items: %s", e)
             return []
 
-    def get_latest(self) -> Optional[ClipboardItem]:
+    def get_latest(self) -> ClipboardItem | None:
         """Retrieves the most recent clipboard item chronologically or None if empty."""
         if self._conn is None:
             logger.error("Database is not initialized")
@@ -509,10 +1023,42 @@ class ClipboardDatabase:
             logger.error("Database error retrieving latest item: %s", e)
             return None
 
-    def pin_item(self, item_id: int) -> bool:
-        """Marks a clipboard item as pinned if the pinned limit has not been reached."""
+    def get_item_by_id(self, item_id: int) -> ClipboardItem | None:
+        """Retrieves a single clipboard item by its unique ID or None if not found."""
         if self._conn is None:
             logger.error("Database is not initialized")
+            return None
+
+        try:
+            cursor = self._conn.execute(
+                """
+                SELECT id, content, content_type, created_at, is_pinned, image_path, image_hash
+                FROM clipboard_items
+                WHERE id = ?
+                LIMIT 1
+                """,
+                (item_id,),
+            )
+            row = cursor.fetchone()
+            if row:
+                return ClipboardItem(
+                    id=row["id"],
+                    content=row["content"] if row["content_type"] == "text" else None,
+                    content_type=row["content_type"],
+                    created_at=row["created_at"],
+                    is_pinned=bool(row["is_pinned"]),
+                    image_path=row["image_path"],
+                    image_hash=row["image_hash"],
+                )
+            return None
+        except sqlite3.Error as e:
+            logger.error("Database error retrieving item by id %d: %s", item_id, e)
+            return None
+
+    def pin_item(self, item_id: int) -> bool:
+        """Marks a clipboard item as pinned if the pinned limit has not been reached."""
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
             return False
 
         try:
@@ -546,8 +1092,8 @@ class ClipboardDatabase:
 
     def unpin_item(self, item_id: int) -> bool:
         """Removes pinned status from a clipboard item."""
-        if self._conn is None:
-            logger.error("Database is not initialized")
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
             return False
 
         try:
@@ -564,10 +1110,10 @@ class ClipboardDatabase:
             logger.error("Database error unpinning item %d: %s", item_id, e)
             return False
 
-    def toggle_pin(self, item_id: int) -> Optional[bool]:
+    def toggle_pin(self, item_id: int) -> bool | None:
         """Toggles the pinned state of an item and returns the new pinned state."""
-        if self._conn is None:
-            logger.error("Database is not initialized")
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
             return None
 
         try:
@@ -608,11 +1154,11 @@ class ClipboardDatabase:
 
     def delete_item(self, item_id: int) -> bool:
         """Permanently deletes a single clipboard item and its stored image file if any."""
-        if self._conn is None:
-            logger.error("Database is not initialized")
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
             return False
 
-        image_path: Optional[str] = None
+        image_path: str | None = None
         try:
             cursor = self._conn.execute(
                 "SELECT image_path, image_hash FROM clipboard_items WHERE id = ?",
@@ -648,8 +1194,8 @@ class ClipboardDatabase:
 
     def clear_history(self) -> int:
         """Deletes all unpinned clipboard items and their image files. Pinned items are preserved."""
-        if self._conn is None:
-            logger.error("Database is not initialized")
+        if self._conn is None or self.is_corrupted:
+            logger.error("Database is not initialized or is marked as corrupted")
             return 0
 
         try:
@@ -721,7 +1267,7 @@ class ClipboardDatabase:
             return 0
 
     def close(self) -> None:
-        """Closes the SQLite database connection safely."""
+        """Closes the SQLite database connection safely and releases the advisory lock."""
         if self._conn:
             try:
                 self._conn.close()
@@ -730,3 +1276,13 @@ class ClipboardDatabase:
                 logger.error("Error closing database connection: %s", e)
             finally:
                 self._conn = None
+        self._release_database_lock()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()

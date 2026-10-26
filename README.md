@@ -164,15 +164,105 @@ Installs to `~/.local/` — no `sudo` required.
 
 ---
 
-### Option 3 — Debian Package (`.deb`)
+### Option 3 — Debian Packages (`.deb`)
+
+Klipora provides pre-built `.deb` packages for supported Ubuntu releases.
+
+#### Architecture and Ubuntu Version Matching
+
+The Debian/Ubuntu architecture identifier **`amd64`** refers to the industry-standard 64-bit x86 architecture (`x86_64`). It is fully compatible with both **Intel 64-bit** and **AMD 64-bit** processors (it is **not** exclusive to AMD processors).
+
+> **⚠️ Critical Compatibility Note:**
+> While `amd64` specifies the hardware CPU architecture, Debian packages containing compiled native Python extensions also depend strictly on the **Python ABI version** provided by your Ubuntu release:
+> - **Ubuntu 22.04 LTS** provides **Python 3.10**.
+> - **Ubuntu 24.04 LTS** provides **Python 3.12**.
+> - **Ubuntu 26.04 LTS** provides **Python 3.14**.
+>
+> A `.deb` package compiled for Python 3.14 cannot be installed on Ubuntu 22.04 or Ubuntu 24.04. You **must** download and install the package corresponding to your specific Ubuntu release:
+
+| Operating System | Processor | Correct `.deb` Package | Required Python ABI | Package Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Ubuntu 26.04 LTS** (*Resolute*) | Intel / AMD 64-bit | `dist/klipora_1.1.1_ubuntu26.04_amd64.deb` | Python 3.14 | **Verified & Available** |
+| **Ubuntu 24.04 LTS** (*Noble*) | Intel / AMD 64-bit | `dist/klipora_1.1.1_ubuntu24.04_amd64.deb` | Python 3.12 | **Verified & Available** |
+| **Ubuntu 22.04 LTS** (*Jammy*) | Intel / AMD 64-bit | `dist/klipora_1.1.1_ubuntu22.04_amd64.deb` | Python 3.10 | **Verified & Available** |
+| **Ubuntu 26.10** (*Stonking*) | Intel / AMD 64-bit | `dist/klipora_1.1.1_ubuntu26.10_amd64.deb` | Python 3.14 | **Verified & Available** |
+| **Ubuntu (Any release)** | ARM64 (`aarch64`) | *None (Pre-built .deb unverified)* | Python 3.10+ | **Install via Option 1 (`install.sh`)** |
+
+*(Note: `dist/klipora_1.1.1_amd64.deb` is an alias provided for Ubuntu 26.04 LTS on x86_64 systems).*
+
+> **How to check your system architecture and Ubuntu version:**
+> ```bash
+> # Check processor architecture:
+> dpkg --print-architecture  # Expected: amd64 (Intel or AMD 64-bit) or arm64
+>
+> # Check Ubuntu release:
+> lsb_release -a
+> ```
+> - If your architecture is `amd64`, download the package matching your Ubuntu release from the table above.
+> - If your architecture is `arm64`, pre-compiled binary packages are currently unverified; install via **Option 1 (`install.sh`)**, which compiles native dependencies directly on your machine.
+
+#### Installation Commands by Ubuntu Release
 
 ```bash
-# Build
-python3 packaging/build_deb.py
+# On Ubuntu 26.04 LTS (Python 3.14):
+sudo apt install ./dist/klipora_1.1.1_ubuntu26.04_amd64.deb
 
-# Install (resolves dependencies automatically)
-sudo apt install ./dist/klipora_1.1.0_all.deb
+# On Ubuntu 24.04 LTS (Python 3.12):
+sudo apt install ./dist/klipora_1.1.1_ubuntu24.04_amd64.deb
+
+# On Ubuntu 22.04 LTS (Python 3.10):
+sudo apt install ./dist/klipora_1.1.1_ubuntu22.04_amd64.deb
 ```
+
+#### Package Verification & SHA-256 Checksums
+
+To verify package integrity after download, compare its SHA-256 checksum:
+
+```bash
+sha256sum <downloaded-package>.deb
+```
+
+| Package Archive | Architecture | Target Ubuntu / Python | SHA-256 Checksum |
+| :--- | :---: | :--- | :--- |
+| `klipora_1.1.1_amd64.deb` | `amd64` | Ubuntu 26.04 LTS (Python 3.14) | `6b4a3eab5822d83b426be1b0195bb789c8252826865195d64405e8757ef06b25` |
+| `klipora_1.1.1_ubuntu26.04_amd64.deb` | `amd64` | Ubuntu 26.04 LTS (Python 3.14) | `6b4a3eab5822d83b426be1b0195bb789c8252826865195d64405e8757ef06b25` |
+| `klipora_1.1.1_ubuntu26.10_amd64.deb` | `amd64` | Ubuntu 26.10 (Python 3.14) | `9daba34b78fb3ef75eb49cb5a86d534fc8ddd5c504f0b0686c697bc79e104db0` |
+| `klipora_1.1.1_ubuntu24.04_amd64.deb` | `amd64` | Ubuntu 24.04 LTS (Python 3.12) | `56b3d6f630b58bd4e81924f52aeed9d4295a250e7d099053dedc7f330af34b09` |
+| `klipora_1.1.1_ubuntu22.04_amd64.deb` | `amd64` | Ubuntu 22.04 LTS (Python 3.10) | `ae89c2c607ba5090d4f666e175712077b17463ca05da687d94428e589b9c8fc4` |
+
+> **ARM64 Notice:** Pre-built binary `.deb` packages for ARM64 (`aarch64`) are currently **UNVERIFIED** and not provided as pre-compiled binaries because no physical ARM64 build runner is available. Do not attempt to force-install an `amd64` package on ARM64 hardware. ARM64 users should install using Option 1 or Option 2.
+
+---
+
+## 🗑️ Uninstallation & User Data Safety
+
+Klipora guarantees that uninstallation will **never** delete your personal clipboard history database or images.
+
+* **User-mode uninstallation:**
+  ```bash
+  ./packaging/uninstall_user.sh
+  ```
+* **Debian package removal:**
+  ```bash
+  sudo apt remove klipora
+  ```
+
+Your private history database at `~/.local/share/klipora/clipboard.db` and cached images at `~/.local/share/klipora/images/` are kept safe. If you ever wish to completely purge your history data as well, manually delete that folder:
+```bash
+rm -rf ~/.local/share/klipora
+```
+
+---
+
+## 🌐 Ubuntu & Platform Compatibility Matrix
+
+| Ubuntu Release | Support Lifecycle | Default Python | Arch | Packaging Method | Test & Desktop Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Ubuntu 26.04 LTS** (*Resolute*) | Standard (2026–2031) | 3.14 | amd64 | Native `.deb` & User Venv | **PASS** (Full Live Wayland Desktop & All Tests) |
+| **Ubuntu 24.04 LTS** (*Noble*) | Standard (2024–2029) | 3.12 | amd64 | Native `.deb` & User Venv | **PASS** (Container & Package Tests; Live Desktop Unverified) |
+| **Ubuntu 22.04 LTS** (*Jammy*) | Standard (2022–2027) | 3.10 | amd64 | Native `.deb` & User Venv | **PASS** (Container & Package Tests; Live Desktop Unverified) |
+| **Ubuntu 26.10** (*Stonking*) | Interim (Oct 2026–Jul 2027) | 3.14 | amd64 | Native `.deb` & User Venv | **PASS** (Dev Container Runtime Tests; Live Desktop Unverified) |
+| **Ubuntu (All releases)** | - | 3.10+ | arm64 | User Venv (`install.sh`) | **UNVERIFIED / UNAVAILABLE** (Pre-built `.deb` unavailable) |
 
 ---
 
@@ -270,6 +360,12 @@ CREATE TABLE clipboard_items (
 );
 ```
 
+### Database Ownership & Corruption Recovery Policy
+
+- **Single-Process Session Ownership**: Klipora's SQLite database is designed for local, single-process desktop session ownership. Klipora enforces single-instance execution via D-Bus IPC; concurrent writes from external uncoordinated processes or multi-session file shares are unsupported.
+- **Automated Quarantine on Corruption**: If SQLite reports corruption or disk image errors during initialization, Klipora automatically quarantines the corrupted database and all sidecars (`-wal`, `-shm`, `-journal`) with matching timestamps to `clipboard.corrupt.<timestamp>.db` with restrictive `0600` permissions (`rw-------`).
+- **Data Salvage Limitations**: Klipora attempts conservative row salvage into a fresh active database. However, in cases of severe structural corruption (such as corrupted headers, damaged schema b-trees, or uncommitted/uncheckpointed WAL states), prior records cannot be automatically salvaged. Quarantining safely preserves the physical backup on disk for manual inspection, but preservation does not guarantee clipboard-history recovery. A one-time notification dialog will alert the user to the backup path.
+
 ---
 
 ## 🛡️ Privacy & Security
@@ -278,8 +374,13 @@ CREATE TABLE clipboard_items (
 | :--- | :--- |
 | **Zero network calls** | No sockets are ever opened — history never leaves your device |
 | **No telemetry** | No analytics, tracking, or background reporting of any kind |
+| **Filesystem isolation** | Strict permissions: `0700` (`rwx------`) on directories and `0600` (`rw-------`) on database & cached images |
+| **Password manager protection** | Automatically ignores clips with sensitive MIME hints (`x-kde-passwordManagerHint`, KeepassXC, 1Password) |
 | **Sanitized logs** | Logs only record metadata (byte counts, item IDs) — never raw clipboard content |
+| **DoS & bomb defenses** | Total image pixels capped (`MAX_TOTAL_PIXELS = 16,777,216`) and D-Bus payload size bounded |
 | **Native APIs only** | Uses GDK/Wayland clipboard APIs directly — no insecure shell utilities |
+
+For our complete disclosure policy, see [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -342,13 +443,11 @@ This wipes the database and image cache and restarts with a clean slate.
 <br/>
 
 Add this line to your `~/.bashrc` (or `~/.zshrc`):
-
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
 Then reload your shell:
-
 ```bash
 source ~/.bashrc
 ```
@@ -373,12 +472,18 @@ sudo apt remove klipora
 
 ## 🤝 Contributing
 
-Contributions are welcome! Feel free to open an issue or pull request on [GitHub](https://github.com/kashyappatadiya240-afk/clipboard-manager).
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup, code quality tools, and PR guidelines.
+
+To run the automated test suite locally:
+```bash
+pytest -v
+```
 
 1. Fork the repository
 2. Create a feature branch: `git checkout -b feat/your-feature`
-3. Commit your changes: `git commit -m "feat: add your feature"`
-4. Push and open a Pull Request
+3. Verify tests and linting: `pytest -v && ruff check .`
+4. Commit your changes: `git commit -m "feat: add your feature"`
+5. Push and open a Pull Request
 
 ---
 

@@ -10,13 +10,13 @@ from clipboard.shortcut import (
 )
 
 __all__ = [
-    "__version__",
-    "__app_id__",
-    "__app_name__",
     "ClipboardDatabase",
     "ClipboardItem",
     "ClipboardMonitor",
     "ScreenshotMonitor",
+    "__app_id__",
+    "__app_name__",
+    "__version__",
     "is_shortcut_registered",
     "register_global_shortcut",
     "unregister_global_shortcut",

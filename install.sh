@@ -70,6 +70,7 @@ SYSTEM_PKGS=(
     gir1.2-adw-1
     gir1.2-glib-2.0
     libglib2.0-bin          # provides glib-compile-schemas
+    python3-venv
     xdg-utils
     git
 )
@@ -90,8 +91,13 @@ if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then
 
     if command -v sudo &>/dev/null; then
         info "Installing with: sudo apt-get install ..."
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq "${MISSING_PKGS[@]}"
+        if [[ ! -t 0 ]] && [[ -e /dev/tty ]]; then
+            sudo apt-get update -qq </dev/tty
+            sudo apt-get install -y -qq "${MISSING_PKGS[@]}" </dev/tty
+        else
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq "${MISSING_PKGS[@]}"
+        fi
         success "System packages installed"
     else
         warn "sudo not available. Please install the packages manually:"
@@ -105,7 +111,11 @@ fi
 # Also try to install python3-pil (system Pillow) to avoid pip entirely
 if ! dpkg -s python3-pil &>/dev/null 2>&1; then
     if command -v sudo &>/dev/null; then
-        sudo apt-get install -y -qq python3-pil 2>/dev/null || true
+        if [[ ! -t 0 ]] && [[ -e /dev/tty ]]; then
+            sudo apt-get install -y -qq python3-pil </dev/tty 2>/dev/null || true
+        else
+            sudo apt-get install -y -qq python3-pil 2>/dev/null || true
+        fi
     fi
 fi
 
@@ -127,56 +137,33 @@ else
 fi
 
 # ── Step 3: Python dependencies ───────────────────────────────────────────────
-step "Installing Python dependencies"
+# ── Step 3: Python dependencies in dedicated venv ────────────────────────────
+step "Configuring Python virtual environment"
 
-# Prefer system python3-pil; use pip only for what's still missing
-NEEDS_PIP=()
-python3 -c "from PIL import Image" 2>/dev/null || NEEDS_PIP+=("Pillow>=10.0.0")
-python3 -c "import setproctitle"  2>/dev/null || NEEDS_PIP+=("setproctitle>=1.3.0")
-
-if [[ ${#NEEDS_PIP[@]} -gt 0 ]]; then
-    info "Installing Python packages via pip (user install): ${NEEDS_PIP[*]}"
-
-    # Ensure pip is available
-    if ! python3 -m pip --version &>/dev/null 2>&1; then
-        if command -v sudo &>/dev/null; then
-            sudo apt-get install -y -qq python3-pip 2>/dev/null || true
-        fi
-    fi
-
-    PIP_FLAGS=(--quiet --user)
-
-    # Ubuntu 23.04+ enforces PEP 668: allow user-install with --break-system-packages
-    if python3 -m pip install --help 2>&1 | grep -q -- '--break-system-packages'; then
-        PIP_FLAGS+=(--break-system-packages)
-    fi
-
-    python3 -m pip install "${PIP_FLAGS[@]}" "${NEEDS_PIP[@]}" || {
-        warn "pip install failed. Trying without --quiet for more detail..."
-        python3 -m pip install --user "${NEEDS_PIP[@]}" || {
-            error "Could not install Python dependencies. Please run manually:"
-            echo "    pip3 install --user ${NEEDS_PIP[*]}"
-            exit 1
-        }
-    }
-    success "Python dependencies installed"
-else
-    success "Python dependencies already satisfied"
+mkdir -p "$BIN_DIR" "$APP_DIR" "$DESKTOP_DIR" "$ICONS_DIR" "$AUTOSTART_DIR"
+VENV_DIR="$APP_DIR/venv"
+if [[ ! -d "$VENV_DIR" ]]; then
+    python3 -m venv --system-site-packages "$VENV_DIR"
 fi
+
+info "Ensuring secure dependencies in $VENV_DIR..."
+if python3 -c 'import sys; sys.exit(0 if sys.version_info < (3, 11) else 1)'; then
+    "$VENV_DIR/bin/pip" install --quiet "Pillow>=12.3.0,<13.0.0" "setproctitle>=1.3.0"
+else
+    "$VENV_DIR/bin/pip" install --quiet "Pillow>=13.0.0" "setproctitle>=1.3.0"
+fi
+success "Python dependencies verified in private virtualenv"
 
 # ── Step 4: Install application files ─────────────────────────────────────────
 step "Installing Klipora"
 
-mkdir -p "$BIN_DIR" "$APP_DIR" "$DESKTOP_DIR" "$ICONS_DIR" "$AUTOSTART_DIR"
-
 # 4a. Copy application source
-rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR"
 cp "$SRC_DIR/app.py" "$APP_DIR/"
 chmod 755 "$APP_DIR/app.py"
 
 for pkg in clipboard ui config; do
     if [[ -d "$SRC_DIR/$pkg" ]]; then
+        rm -rf "$APP_DIR/$pkg"
         cp -r "$SRC_DIR/$pkg" "$APP_DIR/"
         find "$APP_DIR/$pkg" -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
         find "$APP_DIR/$pkg" -name "*.pyc"       -delete                       2>/dev/null || true
@@ -186,7 +173,7 @@ done
 # 4b. Install executable launcher
 cat > "$BIN_DIR/klipora" << 'LAUNCHER_EOF'
 #!/bin/sh
-exec /usr/bin/python3 "$HOME/.local/share/klipora-app/app.py" "$@"
+exec "$HOME/.local/share/klipora-app/venv/bin/python3" "$HOME/.local/share/klipora-app/app.py" "$@"
 LAUNCHER_EOF
 chmod 755 "$BIN_DIR/klipora"
 

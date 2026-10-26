@@ -1,7 +1,7 @@
 import hashlib
 import logging
 import pathlib
-from typing import Callable, Optional
+from collections.abc import Callable
 
 import gi
 
@@ -9,14 +9,15 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GObject
 
 from clipboard.database import ClipboardDatabase
+from clipboard.image_utils import (
+    MAX_IMAGE_BYTES,
+    MAX_IMAGE_HEIGHT,
+    MAX_IMAGE_WIDTH,
+    compute_image_pixel_hash,
+)
 from clipboard.models import ClipboardItem
 
 logger = logging.getLogger(__name__)
-
-# Safety and dimension limits for image clipboard processing
-MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB safety limit
-MAX_IMAGE_WIDTH = 8192              # Max supported pixel width (8K)
-MAX_IMAGE_HEIGHT = 8192             # Max supported pixel height (8K)
 
 
 class ClipboardMonitor:
@@ -25,17 +26,17 @@ class ClipboardMonitor:
     def __init__(
         self,
         database: ClipboardDatabase,
-        on_new_item: Optional[Callable[[ClipboardItem], None]] = None,
+        on_new_item: Callable[[ClipboardItem], None] | None = None,
     ):
         self.database = database
         self.on_new_item = on_new_item
         self._clipboard = None
-        self._changed_handler_id: Optional[int] = None
-        self._poll_timer_id: Optional[int] = None
+        self._changed_handler_id: int | None = None
+        self._poll_timer_id: int | None = None
         self._is_reading: bool = False
-        self._cancellable: Optional[Gio.Cancellable] = None
-        self._last_content: Optional[str] = None
-        self._last_image_hash: Optional[str] = None
+        self._cancellable: Gio.Cancellable | None = None
+        self._last_content: str | None = None
+        self._last_image_hash: str | None = None
 
     def start(self) -> None:
         """Initializes the clipboard monitor, hooks signals, and sets up polling fallback."""
@@ -125,8 +126,19 @@ class ClipboardMonitor:
                 return
 
         formats = self._clipboard.get_formats()
-        mime_types = formats.get_mime_types()
+        mime_types = formats.get_mime_types() or []
         if not mime_types and not force:
+            return
+
+        # Security & Privacy: Never store sensitive secrets from password managers
+        password_hints = {
+            "x-kde-passwordmanagerhint",
+            "application/x-vnd.passwordmanager-hint",
+            "application/x-keepassxc-selection",
+        }
+        normalized_mimes = {m.lower().split(";")[0].strip() for m in mime_types}
+        if normalized_mimes.intersection(password_hints):
+            logger.debug("Clipboard content marked as sensitive by password manager; skipping capture")
             return
 
         # Format Priority: Prefer genuine image representations over text
@@ -154,9 +166,10 @@ class ClipboardMonitor:
             logger.debug("Clipboard texture read skipped or error: %s", e)
             # Fallback to text read if clipboard also offers text
             formats = clipboard.get_formats()
-            if formats.contain_gtype(GObject.TYPE_STRING) or any(
-                "text" in m for m in formats.get_mime_types()
-            ):
+            mimes = [m.lower() for m in (formats.get_mime_types() or [])]
+            if any(h in mimes for h in ("x-kde-passwordmanagerhint", "application/x-vnd.passwordmanager-hint")):
+                return
+            if formats.contain_gtype(GObject.TYPE_STRING) or any("text" in m for m in mimes):
                 self._is_reading = True
                 self._cancellable = Gio.Cancellable()
                 clipboard.read_text_async(self._cancellable, self._on_read_text_finish)
@@ -196,7 +209,6 @@ class ClipboardMonitor:
             return
 
         png_data = png_glib_bytes.get_data()
-        from clipboard.image_utils import compute_image_pixel_hash
         img_hash = compute_image_pixel_hash(png_data)
         if not img_hash:
             img_hash = hashlib.sha256(png_data).hexdigest()
@@ -238,6 +250,11 @@ class ClipboardMonitor:
 
         # Duplicate prevention: ignore consecutive duplicate content
         if text == self._last_content:
+            return
+
+        latest = self.database.get_latest()
+        if latest and latest.content_type == "text" and latest.content == text:
+            self._last_content = text
             return
 
         logger.info("Clipboard item captured: %d characters", len(text))
@@ -289,7 +306,6 @@ class ClipboardMonitor:
             with open(p, "rb") as f:
                 png_bytes = f.read()
 
-            from clipboard.image_utils import compute_image_pixel_hash
             img_hash = compute_image_pixel_hash(png_bytes) or hashlib.sha256(png_bytes).hexdigest()
 
             # Cancel any in-flight async read to prevent race conditions

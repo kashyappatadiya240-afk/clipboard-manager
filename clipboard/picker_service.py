@@ -1,7 +1,6 @@
 """D-Bus Picker Service for GNOME Shell Extension integration."""
 
 import logging
-from typing import List, Optional, Tuple
 
 import gi
 
@@ -41,15 +40,15 @@ class PickerDBusService:
     OBJECT_PATH = "/com/kashyap/Klipora"
     INTERFACE_NAME = "com.kashyap.Klipora.Picker"
 
-    def __init__(self, database: ClipboardDatabase, monitor: Optional[ClipboardMonitor] = None):
+    def __init__(self, database: ClipboardDatabase, monitor: ClipboardMonitor | None = None):
         self.database = database
         self.monitor = monitor
         self._node_info = Gio.DBusNodeInfo.new_for_xml(PICKER_INTERFACE_XML)
         self._reg_id: int = 0
         self._name_owner_id: int = 0
-        self._connection: Optional[Gio.DBusConnection] = None
+        self._connection: Gio.DBusConnection | None = None
 
-    def start(self, connection: Optional[Gio.DBusConnection] = None) -> None:
+    def start(self, connection: Gio.DBusConnection | None = None) -> None:
         """Starts the D-Bus service, exporting object on session bus."""
         if connection:
             self._connection = connection
@@ -120,15 +119,16 @@ class PickerDBusService:
                 str(e),
             )
 
-    def get_history(self, query: str, limit: int) -> List[Tuple[str, str]]:
+    MAX_STORE_TEXT_LENGTH = 250_000  # 250 KB character safety limit for D-Bus IPC
+
+    def get_history(self, query: str, limit: int) -> list[tuple[str, str]]:
         """Retrieves recent text clipboard history matching the given query."""
-        if limit <= 0:
-            limit = 20
+        limit = min(max(1, limit), 50)
         max_fetch = max(limit * 2, 50)
         items = self.database.get_items(limit=max_fetch)
         cleaned_query = query.strip().casefold() if query else ""
 
-        results: List[Tuple[str, str]] = []
+        results: list[tuple[str, str]] = []
         for item in items:
             if item.content_type != "text" or not item.content:
                 continue
@@ -147,8 +147,7 @@ class PickerDBusService:
             logger.warning("Invalid item_id for copy: %r", item_id)
             return False
 
-        items = self.database.get_items(limit=100)
-        item = next((it for it in items if it.id == target_id), None)
+        item = self.database.get_item_by_id(target_id)
         if not item:
             logger.warning("Item %d not found for copying", target_id)
             return False
@@ -169,9 +168,27 @@ class PickerDBusService:
         if not content or not content.strip():
             return False
 
+        if len(content) > self.MAX_STORE_TEXT_LENGTH:
+            logger.warning(
+                "Rejected text payload exceeding safety limit (%d > %d characters)",
+                len(content),
+                self.MAX_STORE_TEXT_LENGTH,
+            )
+            return False
+
+        if self.monitor and getattr(self.monitor, "_last_content", None) == content:
+            return True
+
         latest = self.database.get_latest()
         if latest and latest.content_type == "text" and latest.content == content:
+            if self.monitor:
+                self.monitor._last_content = content
             return True
+
+        # Synchronize monitor's last content immediately to prevent dual capture
+        if self.monitor:
+            self.monitor._last_content = content
+            self.monitor._last_image_hash = None
 
         item = self.database.add_item(content=content, content_type="text")
         if item:
@@ -179,15 +196,15 @@ class PickerDBusService:
             if self.monitor and self.monitor.on_new_item:
                 GLib.idle_add(self.monitor.on_new_item, item)
             return True
-        return False
+        return True
 
     def stop(self) -> None:
         """Unregisters object and releases bus name."""
         if self._reg_id and self._connection:
             try:
                 self._connection.unregister_object(self._reg_id)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Error unregistering D-Bus object %s: %s", self._reg_id, e)
             self._reg_id = 0
         if self._name_owner_id:
             Gio.bus_unown_name(self._name_owner_id)

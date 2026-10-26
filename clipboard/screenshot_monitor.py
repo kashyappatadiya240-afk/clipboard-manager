@@ -1,18 +1,19 @@
-import hashlib
-import io
 import logging
-import os
 import pathlib
 import time
-from datetime import datetime, timezone
-from typing import Callable, Optional, Set
+from collections.abc import Callable
+
+try:
+    from datetime import UTC, datetime
+except ImportError:
+    from datetime import datetime, timezone
+    UTC = timezone.utc
 
 import gi
 
 gi.require_version("Gio", "2.0")
 gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib
-from PIL import Image
 
 from clipboard.database import ClipboardDatabase
 from clipboard.image_utils import process_image_data
@@ -20,10 +21,6 @@ from clipboard.models import ClipboardItem
 
 logger = logging.getLogger(__name__)
 
-# Safety and dimension limits matching monitor.py
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_IMAGE_WIDTH = 8192
-MAX_IMAGE_HEIGHT = 8192
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 
 
@@ -53,8 +50,8 @@ class ScreenshotMonitor:
     def __init__(
         self,
         database: ClipboardDatabase,
-        on_new_item: Optional[Callable[[ClipboardItem], None]] = None,
-        screenshots_dir: Optional[pathlib.Path] = None,
+        on_new_item: Callable[[ClipboardItem], None] | None = None,
+        screenshots_dir: pathlib.Path | None = None,
         clipboard_monitor=None,
     ):
         self.database = database
@@ -63,10 +60,10 @@ class ScreenshotMonitor:
             screenshots_dir if screenshots_dir is not None else get_screenshots_directory()
         )
         self.clipboard_monitor = clipboard_monitor
-        self._file_monitor: Optional[Gio.FileMonitor] = None
+        self._file_monitor: Gio.FileMonitor | None = None
         self._pending_files: dict[str, int] = {}
-        self._last_imported_hash: Optional[str] = None
-        self._seen_hashes: Set[str] = set()
+        self._last_imported_hash: str | None = None
+        self._seen_hashes: set[str] = set()
 
     def start(self) -> None:
         """Starts real-time monitoring and scans for any recent screenshots taken while closed."""
@@ -95,8 +92,8 @@ class ScreenshotMonitor:
         for timeout_id in self._pending_files.values():
             try:
                 GLib.source_remove(timeout_id)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Error removing screenshot timeout source %s: %s", timeout_id, e)
         self._pending_files.clear()
 
         if self._file_monitor:
@@ -109,7 +106,7 @@ class ScreenshotMonitor:
         self,
         monitor: Gio.FileMonitor,
         file: Gio.File,
-        other_file: Optional[Gio.File],
+        other_file: Gio.File | None,
         event_type: Gio.FileMonitorEvent,
     ) -> None:
         """Callback triggered when files in ~/Pictures/Screenshots are created or modified."""
@@ -132,8 +129,8 @@ class ScreenshotMonitor:
         if file_path_str in self._pending_files:
             try:
                 GLib.source_remove(self._pending_files[file_path_str])
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug("Error removing debounce timer for %s: %s", file_path_str, e)
 
         # Wait 150ms to ensure the screenshot tool has finished writing and flushing the file
         def _deferred_process():
@@ -143,7 +140,7 @@ class ScreenshotMonitor:
 
         self._pending_files[file_path_str] = GLib.timeout_add(150, _deferred_process)
 
-    def _process_screenshot_file(self, path: pathlib.Path) -> Optional[ClipboardItem]:
+    def _process_screenshot_file(self, path: pathlib.Path) -> ClipboardItem | None:
         """Reads, validates, normalizes, and stores a screenshot file into the database."""
         if not path.is_file():
             return None
@@ -171,9 +168,9 @@ class ScreenshotMonitor:
             # Use file's last modified time for accurate chronological ordering
             try:
                 mtime = path.stat().st_mtime
-                created_at = datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat()
+                created_at = datetime.fromtimestamp(mtime, tz=UTC).isoformat()
             except Exception:
-                created_at = datetime.now(timezone.utc).isoformat()
+                created_at = datetime.now(UTC).isoformat()
 
             item = self.database.add_image_item(
                 png_data=png_data,

@@ -4,7 +4,6 @@ import logging
 import os
 import pathlib
 import sys
-from typing import List, Optional
 
 import gi
 
@@ -47,7 +46,7 @@ def is_gnome_environment() -> bool:
 
 
 def register_global_shortcut(
-    command: Optional[str] = None,
+    command: str | None = None,
     shortcut: str = TARGET_SHORTCUT,
 ) -> bool:
     """Registers the Super+V global shortcut in GNOME media-keys."""
@@ -74,7 +73,7 @@ def register_global_shortcut(
 
         # 2. Add to custom-keybindings list in media-keys if not present (and prune legacy paths)
         media_settings = Gio.Settings.new(MEDIA_KEYS_SCHEMA)
-        current_bindings: List[str] = list(
+        current_bindings: list[str] = list(
             media_settings.get_strv("custom-keybindings")
         )
         updated = False

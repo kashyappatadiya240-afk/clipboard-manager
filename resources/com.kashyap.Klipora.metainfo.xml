@@ -25,6 +25,11 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.1" date="2026-10-26">
+      <description>
+        <p>Hardened SQLite corruption recovery, POSIX advisory file locking, and multi-distribution Ubuntu packaging.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-10-05">
       <description>
         <p>Rebrand to Klipora with refreshed visual assets, persistent picker feedback, and GNOME Shell extension support.</p>

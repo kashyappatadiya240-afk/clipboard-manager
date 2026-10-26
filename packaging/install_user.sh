@@ -9,12 +9,41 @@ APP_DIR="$HOME/.local/share/klipora-app"
 DESKTOP_DIR="$HOME/.local/share/applications"
 ICONS_DIR="$HOME/.local/share/icons"
 
+# Use system python3 to ensure access to system PyGObject / GTK4 / Libadwaita bindings
+PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
+if [ ! -x "$PYTHON_BIN" ]; then
+    PYTHON_BIN="$(command -v python3 || true)"
+fi
+
+if [ -z "$PYTHON_BIN" ]; then
+    echo "ERROR: python3 is not installed." >&2
+    exit 1
+fi
+
+# Check required system GTK4 / Libadwaita / PyGObject dependencies
+if ! "$PYTHON_BIN" -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw" 2>/dev/null; then
+    echo "ERROR: Required system GTK4 / Libadwaita / PyGObject packages are missing." >&2
+    echo "Please install them via apt first:" >&2
+    echo "    sudo apt-get install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1" >&2
+    exit 1
+fi
+
 echo "=== Installing Klipora to $HOME/.local ==="
 
 mkdir -p "$BIN_DIR" "$APP_DIR" "$DESKTOP_DIR" "$ICONS_DIR"
+chmod 700 "$APP_DIR" 2>/dev/null || true
 
-# 1. Copy application files
-rm -rf "$APP_DIR"/*
+# 0. Terminate any previous instance running specifically from this installation directory
+CURRENT_UID="$(id -u)"
+ESCAPED_APP="$(printf '%s' "$APP_DIR/app.py" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g')"
+pkill -u "$CURRENT_UID" -f "(^|[ /])python[0-9.]*([[:space:]]+-[a-zA-Z0-9]+)*[[:space:]]+$ESCAPED_APP([[:space:]]|$)" 2>/dev/null || true
+ESCAPED_BIN="$(printf '%s' "$BIN_DIR/klipora" | sed -e 's/[][\\.^$*+?(){}|]/\\&/g')"
+pkill -u "$CURRENT_UID" -f "(^|[ /])(bash[[:space:]]+|sh[[:space:]]+)?$ESCAPED_BIN([[:space:]]|$)" 2>/dev/null || true
+
+# 1. Copy application files (preserve venv if it already exists)
+for pkg in app.py clipboard ui config; do
+    rm -rf "$APP_DIR/$pkg"
+done
 cp "$PROJECT_ROOT/app.py" "$APP_DIR/"
 chmod 755 "$APP_DIR/app.py"
 
@@ -24,10 +53,23 @@ for pkg in clipboard ui config; do
     find "$APP_DIR/$pkg" -name "*.pyc" -delete 2>/dev/null || true
 done
 
-# 2. Install executable launcher
+# 2. Setup isolated user virtual environment for guaranteed ABI and dependency security
+VENV_DIR="$APP_DIR/venv"
+if [ ! -d "$VENV_DIR" ]; then
+    "$PYTHON_BIN" -m venv --system-site-packages "$VENV_DIR"
+fi
+
+# Ensure pip is up to date and install isolated dependencies matching Python runtime
+if "$PYTHON_BIN" -c 'import sys; sys.exit(0 if sys.version_info < (3, 11) else 1)'; then
+    "$VENV_DIR/bin/pip" install --quiet "Pillow>=12.3.0,<13.0.0" "setproctitle>=1.3.0"
+else
+    "$VENV_DIR/bin/pip" install --quiet "Pillow>=13.0.0" "setproctitle>=1.3.0"
+fi
+
+# 3. Install executable launcher
 cat << 'EOF' > "$BIN_DIR/klipora"
 #!/bin/sh
-exec /usr/bin/python3 "$HOME/.local/share/klipora-app/app.py" "$@"
+exec "$HOME/.local/share/klipora-app/venv/bin/python3" "$HOME/.local/share/klipora-app/app.py" "$@"
 EOF
 chmod 755 "$BIN_DIR/klipora"
 
