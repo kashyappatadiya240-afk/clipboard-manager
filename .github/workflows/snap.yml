@@ -1,0 +1,34 @@
+name: Build Snap Package
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'snap/**'
+      - 'resources/**'
+      - '.github/workflows/snap.yml'
+      - 'app.py'
+      - 'clipboard/**'
+      - 'ui/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-snap:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Snap
+        id: build
+        uses: snapcore/action-build@v1
+
+      - name: Upload Snap artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: klipora-snap
+          path: ${{ steps.build.outputs.snap }}
