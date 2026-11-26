@@ -34,8 +34,8 @@ sudo apt-get install -y \
 ### 2. Set Up Virtual Environment
 
 ```bash
-git clone https://github.com/kashyappatadiya240/ubuntu-clipboard.git
-cd ubuntu-clipboard
+git clone https://github.com/kashyappatadiya240-afk/clipboard-manager.git
+cd clipboard-manager
 
 # Create a virtual environment inheriting system site-packages (required for PyGObject system bindings)
 python3 -m venv --system-site-packages .venv

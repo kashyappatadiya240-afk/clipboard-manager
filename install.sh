@@ -125,10 +125,101 @@ step "Downloading Klipora source"
 mkdir -p "$(dirname "$SRC_DIR")"
 
 if [[ -d "$SRC_DIR/.git" ]]; then
-    info "Existing installation found at $SRC_DIR — updating..."
-    git -C "$SRC_DIR" fetch --quiet origin
+    info "Existing Git repository found at $SRC_DIR — inspecting state..."
+
+    # 1. Guard against uncommitted, staged, or untracked local modifications
+    DIRTY_FILES="$(git -C "$SRC_DIR" status --porcelain 2>/dev/null || true)"
+    if [[ -n "$DIRTY_FILES" ]]; then
+        error "Local modifications or untracked changes detected in $SRC_DIR"
+        echo ""
+        echo -e "${YELLOW}Klipora installer stopped to prevent discarding your local work:${RESET}"
+        git -C "$SRC_DIR" status --short
+        echo ""
+        echo "To safely preserve your work, commit or stash your changes:"
+        echo "    cd \"$SRC_DIR\""
+        echo "    git stash  # or: git commit -am 'My custom changes'"
+        echo ""
+        echo "Alternatively, install into an isolated directory:"
+        echo "    KLIPORA_SRC_DIR=\"\$HOME/.local/share/klipora-clean-src\" bash install.sh"
+        echo ""
+        exit 1
+    fi
+
+    # 2. Guard against detached HEAD
+    CURRENT_BRANCH="$(git -C "$SRC_DIR" branch --show-current 2>/dev/null || true)"
+    if [[ -z "$CURRENT_BRANCH" ]]; then
+        error "Repository at $SRC_DIR is in a detached HEAD state"
+        echo ""
+        echo -e "${YELLOW}Klipora installer stopped to avoid overwriting an unbranched state:${RESET}"
+        echo "Please switch to the 'main' branch before updating:"
+        echo "    cd \"$SRC_DIR\""
+        echo "    git checkout main"
+        echo ""
+        exit 1
+    fi
+
+    # 3. Guard against non-main branches
+    if [[ "$CURRENT_BRANCH" != "main" ]]; then
+        error "Repository at $SRC_DIR is on branch '$CURRENT_BRANCH' (expected 'main')"
+        echo ""
+        echo -e "${YELLOW}Klipora installer stopped to prevent altering your active branch:${RESET}"
+        echo "Please switch to the 'main' branch before updating:"
+        echo "    cd \"$SRC_DIR\""
+        echo "    git checkout main"
+        echo ""
+        exit 1
+    fi
+
+    # 4. Safely refresh remote-tracking information
+    info "Fetching updates from origin..."
+    if ! git -C "$SRC_DIR" fetch --quiet origin; then
+        error "Failed to fetch updates from remote repository 'origin'"
+        echo ""
+        echo "Please check your network connection and remote configuration:"
+        echo "    cd \"$SRC_DIR\""
+        echo "    git remote -v"
+        echo "    git fetch origin"
+        echo ""
+        exit 1
+    fi
+
+    # 5. Verify remote-tracking branch exists
+    if ! git -C "$SRC_DIR" rev-parse --verify origin/main &>/dev/null; then
+        error "Remote tracking branch 'origin/main' not found in $SRC_DIR"
+        echo ""
+        echo "Please verify the remote branch exists:"
+        echo "    cd \"$SRC_DIR\""
+        echo "    git branch -r"
+        echo ""
+        exit 1
+    fi
+
+    # 6. Guard against unpushed local commits
+    UNPUSHED="$(git -C "$SRC_DIR" log origin/main..HEAD --oneline 2>/dev/null || true)"
+    if [[ -n "$UNPUSHED" ]]; then
+        error "Local unpushed commits detected on '$CURRENT_BRANCH' in $SRC_DIR"
+        echo ""
+        echo -e "${YELLOW}Klipora installer stopped to prevent overwriting local commit history:${RESET}"
+        echo "$UNPUSHED"
+        echo ""
+        echo "Please push or branch your commits before updating:"
+        echo "    cd \"$SRC_DIR\""
+        echo "    git checkout -b my-feature-branch"
+        echo ""
+        exit 1
+    fi
+
     git -C "$SRC_DIR" reset --hard origin/main --quiet
     success "Source updated to latest version"
+elif [[ -e "$SRC_DIR" ]]; then
+    # Directory exists but is not a Git repository
+    error "$SRC_DIR exists but is not a Git repository"
+    echo ""
+    echo "To avoid accidental data loss, the installer will not overwrite this directory."
+    echo "Please remove, backup, or choose a different source path:"
+    echo "    KLIPORA_SRC_DIR=\"\$HOME/.local/share/klipora-new\" bash install.sh"
+    echo ""
+    exit 1
 else
     info "Cloning from $REPO_URL..."
     rm -rf "$SRC_DIR"

@@ -207,24 +207,240 @@ exec /usr/bin/python3 /usr/share/klipora/app.py "$@"
         for p in venv_site.glob("pillow-*.dist-info/LICENSE*"):
             pillow_lic_path = p
             break
-    pillow_license = pillow_lic_path.read_text(encoding="utf-8") if pillow_lic_path and pillow_lic_path.exists() else ""
+    pillow_license_full = pillow_lic_path.read_text(encoding="utf-8") if pillow_lic_path and pillow_lic_path.exists() else ""
+    pillow_core_license = pillow_license_full.split("----\n\n")[0].strip() if pillow_license_full else "MIT-CMU License"
+
+    def _dep5_indent(text: str) -> str:
+        lines = []
+        for line in text.strip().splitlines():
+            if line.strip():
+                lines.append(f" {line}")
+            else:
+                lines.append(" .")
+        return "\n".join(lines)
+
+    mit_text = _dep5_indent(klipora_license)
+    mit_cmu_text = _dep5_indent(pillow_core_license)
+
+    bsd_2_text = _dep5_indent("""Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED.""")
+
+    bsd_3_text = _dep5_indent("""Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED.""")
+
+    ijg_text = _dep5_indent("""This software is based in part on the work of the Independent JPEG Group.
+.
+The authors make NO WARRANTY or representation, either express or implied,
+with respect to this software, its quality, accuracy, merchantability, or
+fitness for a particular purpose. This software is provided "AS IS", and you,
+its user, assume the entire risk as to its quality and accuracy.
+
+Permission is hereby granted to use, copy, modify, and distribute this
+software (or portions thereof) for any purpose, without fee, subject to these
+conditions:
+(1) If any part of the source code for this software is distributed, then this
+README file must be included, with this copyright and no-warranty notice
+unaltered; and any additions, deletions, or changes to the original files
+must be clearly indicated in accompanying documentation.
+(2) If only executable code is distributed, then the accompanying
+documentation must state that "this software is based in part on the work of
+the Independent JPEG Group".
+(3) Permission for use of this software is granted only if the user accepts
+full responsibility for any undesirable consequences; the authors accept
+NO LIABILITY for damages of any kind.""")
+
+    ftl_text = _dep5_indent("""Portions of this software are copyright (C) 1996-2024 The FreeType Project
+(www.freetype.org). All rights reserved.
+.
+The FreeType 2 font engine is copyright (C) 1996-2024 by David Turner,
+Robert Wilhelm, and Werner Lemberg.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+- Redistribution of source code must retain this license file ('FTL.TXT')
+  unaltered; any additions, deletions or changes to the original files must
+  be clearly indicated in accompanying documentation. The copyright notices
+  of the unaltered, original files must be preserved in all copies of source
+  files.
+
+- Redistribution in binary form must provide a disclaimer that states that
+  the software is based in part of the work of the FreeType Team, in the
+  distribution documentation. We also encourage you to put an URL to the
+  FreeType web page in your documentation, though this isn't mandatory.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.""")
+
+    png_text = _dep5_indent("""PNG Reference Library License version 2
+.
+* Copyright (c) 1995-2024 The PNG Reference Library Authors.
+* Copyright (c) 2018-2024 Cosmin Truta.
+* Copyright (c) 2000-2002, 2004, 2006-2018 Glenn Randers-Pehrson.
+* Copyright (c) 1996-1997 Andreas Dilger.
+* Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+
+The software is supplied "as is", without warranty of any kind,
+express or implied, including, without limitation, the warranties
+of merchantability, fitness for a particular purpose, title, and
+non-infringement.
+
+Permission is hereby granted to use, copy, modify, and distribute
+this software, or portions hereof, for any purpose, without fee,
+subject to the following restrictions:
+1. The origin of this software must not be misrepresented.
+2. Altered source versions must be plainly marked as such.
+3. This Copyright notice may not be removed or altered from any source.""")
+
+    tiff_text = _dep5_indent("""Copyright (c) 1988-1997 Sam Leffler
+Copyright (c) 1991-1997 Silicon Graphics, Inc.
+
+Permission to use, copy, modify, distribute, and sell this software and
+its documentation for any purpose is hereby granted without fee, provided
+that (i) the above copyright notices and this permission notice appear in
+all copies of the software and related documentation, and (ii) the names of
+Sam Leffler and Silicon Graphics may not be used in any advertising or
+publicity relating to the software without specific, prior written permission.
+
+THE SOFTWARE IS PROVIDED "AS-IS" AND WITHOUT WARRANTY OF ANY KIND.""")
+
+    lzma_text = _dep5_indent("""liblzma is in the public domain.
+
+You can do whatever you want with the files that have been put into
+the public domain. If you find public domain legally problematic,
+take the previous sentence as a license grant.
+
+As usual, this software is provided "as is", without any warranty.
+
+This software includes code from XZ Utils <https://tukaani.org/xz/>.""")
+
     copyright_doc = f"""Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: klipora
-Source: https://github.com/kashyappatadiya240/ubuntu-clipboard
+Upstream-Contact: Kashyap Patadiya <kashyappatadiya240@gmail.com>
+Source: https://github.com/kashyappatadiya240-afk/clipboard-manager
 
 Files: *
 Copyright: 2026 Kashyap Patadiya <kashyappatadiya240@gmail.com>
 License: MIT
-{klipora_license}
 
-Files: usr/share/klipora/vendor/*
+Files: usr/share/klipora/vendor/PIL/*
 Copyright: 2010-2026 by Jeffrey A. Clark (Alex) and contributors
            1995-2011 by Fredrik Lundh and contributors
-License: HPND and others
-{pillow_license}
+License: MIT-CMU
+
+Files: usr/share/klipora/vendor/pillow.libs/libXau*
+       usr/share/klipora/vendor/pillow.libs/libbrotli*
+       usr/share/klipora/vendor/pillow.libs/libharfbuzz*
+       usr/share/klipora/vendor/pillow.libs/liblcms2*
+       usr/share/klipora/vendor/pillow.libs/libxcb*
+Copyright: 1988-1998 The Open Group
+           2009-2016 The Brotli Authors
+           2004-2012 Red Hat, Inc. and Google Inc.
+           1998-2024 Marti Maria Saguer
+           2001-2006 Bart Massey, Jamey Sharp, and Josh Triplett
+License: MIT
+
+Files: usr/share/klipora/vendor/pillow.libs/libavif*
+       usr/share/klipora/vendor/pillow.libs/libopenjp2*
+Copyright: 2019 Joe Drago, 2016 Alliance for Open Media
+           2002-2014 Universite catholique de Louvain (UCL), Belgium
+License: BSD-2-Clause
+
+Files: usr/share/klipora/vendor/pillow.libs/libsharpyuv*
+       usr/share/klipora/vendor/pillow.libs/libwebp*
+       usr/share/klipora/vendor/pillow.libs/libzstd*
+Copyright: 2010 Google Inc.
+           2016-present Meta Platforms, Inc. and affiliates
+License: BSD-3-Clause
+
+Files: usr/share/klipora/vendor/pillow.libs/libjpeg*
+Copyright: 1991-2022 Thomas G. Lane, Guido Vollbeding
+           2009-2024 D. R. Commander
+License: IJG-and-BSD-3-Clause
+
+Files: usr/share/klipora/vendor/pillow.libs/libfreetype*
+Copyright: 1996-2002, 2006 David Turner, Robert Wilhelm, and Werner Lemberg
+License: FTL
+
+Files: usr/share/klipora/vendor/pillow.libs/libpng16*
+Copyright: 1995-2024 The PNG Reference Library Authors
+           2018-2024 Cosmin Truta
+License: libpng-2.0
+
+Files: usr/share/klipora/vendor/pillow.libs/libtiff*
+Copyright: 1988-1997 Sam Leffler
+           1991-1997 Silicon Graphics, Inc.
+License: libtiff
+
+Files: usr/share/klipora/vendor/pillow.libs/liblzma*
+Copyright: none (public domain)
+           Lasse Collin and the XZ Utils authors <https://tukaani.org/xz/>
+License: public-domain
+
+License: MIT
+{mit_text}
+
+License: MIT-CMU
+{mit_cmu_text}
+
+License: BSD-2-Clause
+{bsd_2_text}
+
+License: BSD-3-Clause
+{bsd_3_text}
+
+License: IJG-and-BSD-3-Clause
+{ijg_text}
+
+License: FTL
+{ftl_text}
+
+License: libpng-2.0
+{png_text}
+
+License: libtiff
+{tiff_text}
+
+License: public-domain
+{lzma_text}
 """
     (usr_share_doc / "copyright").write_text(copyright_doc, encoding="utf-8")
     (usr_share_doc / "copyright").chmod(0o644)
+
+    tpn_source = PROJECT_ROOT / "THIRD_PARTY_NOTICES.md"
+    if tpn_source.exists():
+        shutil.copy2(tpn_source, usr_share_doc / "THIRD_PARTY_NOTICES.md")
+        (usr_share_doc / "THIRD_PARTY_NOTICES.md").chmod(0o644)
 
     # 10. Build .deb with dpkg-deb matching target and architecture
     deb_output_file = DIST_DIR / f"klipora_{__version__}_{target_env}_{dpkg_arch}.deb"
