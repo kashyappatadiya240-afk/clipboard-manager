@@ -1,6 +1,6 @@
 name: klipora
 title: Klipora
-version: "1.1.1"
+version: "1.1.2"
 summary: Local clipboard history manager for Ubuntu and GNOME
 description: |
   Klipora is a fast, lightweight, and native clipboard history manager
@@ -61,6 +61,7 @@ parts:
       cp app.py "$CRAFT_PART_INSTALL/usr/share/klipora/"
       chmod 755 "$CRAFT_PART_INSTALL/usr/share/klipora/app.py"
       cp -r clipboard ui config "$CRAFT_PART_INSTALL/usr/share/klipora/"
+      glib-compile-schemas "$CRAFT_PART_INSTALL/usr/share/klipora/clipboard/schemas"
       find "$CRAFT_PART_INSTALL/usr/share/klipora" -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/applications"

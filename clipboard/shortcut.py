@@ -33,11 +33,44 @@ SHORTCUT_NAME = "Klipora History"
 def get_default_app_command() -> str:
     """Returns the default executable command line to activate Klipora."""
     if os.environ.get("SNAP"):
-        return "klipora"
+        return "/snap/bin/klipora"
     project_root = pathlib.Path(__file__).resolve().parent.parent
     app_path = project_root / "app.py"
     python_bin = sys.executable
     return f"{python_bin} {app_path}"
+
+
+def _get_schema_source() -> Gio.SettingsSchemaSource | None:
+    """Returns a schema source with GNOME keybinding schemas, falling back to bundled schemas."""
+    default_source = Gio.SettingsSchemaSource.get_default()
+    if (
+        default_source
+        and default_source.lookup(MEDIA_KEYS_SCHEMA, True)
+        and default_source.lookup(CUSTOM_KEYBINDING_SCHEMA, True)
+        and default_source.lookup(SHELL_KEYBINDINGS_SCHEMA, True)
+    ):
+        return default_source
+
+    bundled_dir = pathlib.Path(__file__).resolve().parent / "schemas"
+    if (bundled_dir / "gschemas.compiled").is_file():
+        try:
+            return Gio.SettingsSchemaSource.new_from_directory(
+                str(bundled_dir), default_source, False
+            )
+        except Exception as e:
+            logger.warning("Failed to load bundled GSettings schemas: %s", e)
+
+    return default_source
+
+
+def _new_settings(
+    source: Gio.SettingsSchemaSource, schema_id: str, path: str | None = None
+) -> Gio.Settings | None:
+    """Instantiates Gio.Settings from the given schema source."""
+    schema = source.lookup(schema_id, True)
+    if not schema:
+        return None
+    return Gio.Settings.new_full(schema, None, path)
 
 
 def is_gnome_environment() -> bool:
@@ -53,8 +86,19 @@ def register_global_shortcut(
 ) -> bool:
     """Registers the Super+V global shortcut in GNOME media-keys."""
     try:
-        source = Gio.SettingsSchemaSource.get_default()
-        if not source or not source.lookup(MEDIA_KEYS_SCHEMA, True):
+        source = _get_schema_source()
+        if not source:
+            logger.warning(
+                "GSettings schema %s not available in this environment",
+                MEDIA_KEYS_SCHEMA,
+            )
+            return False
+
+        media_settings = _new_settings(source, MEDIA_KEYS_SCHEMA)
+        binding_settings = _new_settings(
+            source, CUSTOM_KEYBINDING_SCHEMA, CUSTOM_PATH
+        )
+        if not media_settings or not binding_settings:
             logger.warning(
                 "GSettings schema %s not available in this environment",
                 MEDIA_KEYS_SCHEMA,
@@ -65,16 +109,12 @@ def register_global_shortcut(
             command = get_default_app_command()
 
         # 1. Configure the custom keybinding entry
-        binding_settings = Gio.Settings.new_with_path(
-            CUSTOM_KEYBINDING_SCHEMA, CUSTOM_PATH
-        )
         binding_settings.set_string("name", SHORTCUT_NAME)
         binding_settings.set_string("binding", shortcut)
         binding_settings.set_string("command", command)
         binding_settings.apply()
 
         # 2. Add to custom-keybindings list in media-keys if not present (and prune legacy paths)
-        media_settings = Gio.Settings.new(MEDIA_KEYS_SCHEMA)
         current_bindings: list[str] = list(
             media_settings.get_strv("custom-keybindings")
         )
@@ -91,8 +131,8 @@ def register_global_shortcut(
             media_settings.apply()
 
         # 3. Free up <Super>v in gnome-shell toggle-message-tray if bound there
-        if source.lookup(SHELL_KEYBINDINGS_SCHEMA, True):
-            shell_settings = Gio.Settings.new(SHELL_KEYBINDINGS_SCHEMA)
+        shell_settings = _new_settings(source, SHELL_KEYBINDINGS_SCHEMA)
+        if shell_settings:
             tray_bindings = list(shell_settings.get_strv(MESSAGE_TRAY_KEY))
             has_conflict = any(
                 b.lower() == shortcut.lower() for b in tray_bindings
@@ -120,11 +160,17 @@ def register_global_shortcut(
 def unregister_global_shortcut() -> bool:
     """Removes the Klipora global shortcut from GNOME media-keys."""
     try:
-        source = Gio.SettingsSchemaSource.get_default()
-        if not source or not source.lookup(MEDIA_KEYS_SCHEMA, True):
+        source = _get_schema_source()
+        if not source:
             return False
 
-        media_settings = Gio.Settings.new(MEDIA_KEYS_SCHEMA)
+        media_settings = _new_settings(source, MEDIA_KEYS_SCHEMA)
+        binding_settings = _new_settings(
+            source, CUSTOM_KEYBINDING_SCHEMA, CUSTOM_PATH
+        )
+        if not media_settings or not binding_settings:
+            return False
+
         current_bindings = list(media_settings.get_strv("custom-keybindings"))
         changed = False
         for path_to_remove in [CUSTOM_PATH] + LEGACY_CUSTOM_PATHS:
@@ -135,9 +181,6 @@ def unregister_global_shortcut() -> bool:
             media_settings.set_strv("custom-keybindings", current_bindings)
             media_settings.apply()
 
-        binding_settings = Gio.Settings.new_with_path(
-            CUSTOM_KEYBINDING_SCHEMA, CUSTOM_PATH
-        )
         binding_settings.reset("name")
         binding_settings.reset("binding")
         binding_settings.reset("command")
@@ -153,18 +196,21 @@ def unregister_global_shortcut() -> bool:
 def is_shortcut_registered() -> bool:
     """Checks if the Klipora global shortcut is currently registered."""
     try:
-        source = Gio.SettingsSchemaSource.get_default()
-        if not source or not source.lookup(MEDIA_KEYS_SCHEMA, True):
+        source = _get_schema_source()
+        if not source:
             return False
 
-        media_settings = Gio.Settings.new(MEDIA_KEYS_SCHEMA)
+        media_settings = _new_settings(source, MEDIA_KEYS_SCHEMA)
+        binding_settings = _new_settings(
+            source, CUSTOM_KEYBINDING_SCHEMA, CUSTOM_PATH
+        )
+        if not media_settings or not binding_settings:
+            return False
+
         current_bindings = list(media_settings.get_strv("custom-keybindings"))
         if CUSTOM_PATH not in current_bindings:
             return False
 
-        binding_settings = Gio.Settings.new_with_path(
-            CUSTOM_KEYBINDING_SCHEMA, CUSTOM_PATH
-        )
         return (
             binding_settings.get_string("binding").lower()
             == TARGET_SHORTCUT.lower()
