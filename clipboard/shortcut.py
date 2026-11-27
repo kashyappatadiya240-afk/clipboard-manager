@@ -32,6 +32,8 @@ SHORTCUT_NAME = "Klipora History"
 
 def get_default_app_command() -> str:
     """Returns the default executable command line to activate Klipora."""
+    if os.environ.get("SNAP"):
+        return "klipora"
     project_root = pathlib.Path(__file__).resolve().parent.parent
     app_path = project_root / "app.py"
     python_bin = sys.executable

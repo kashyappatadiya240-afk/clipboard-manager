@@ -4,6 +4,7 @@ import logging
 import os
 import pathlib
 import signal
+import socket
 import sys
 
 # Ensure application-specific vendor directory is prioritized before system packages
@@ -18,8 +19,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib
 
 try:
+    gi.require_version("GLibUnix", "2.0")
     from gi.repository import GLibUnix
-except ImportError:
+except (ImportError, ValueError):
     GLibUnix = None
 
 from clipboard.autostart import ensure_autostart
@@ -55,18 +57,52 @@ def set_process_title(title: str = "klipora") -> None:
         logger.debug("prctl PR_SET_NAME failed: %s", e)
 
 
+def _is_snap() -> bool:
+    """Returns True when running inside a Snap sandbox."""
+    return bool(os.environ.get("SNAP"))
+
+
+def _get_ipc_socket_path() -> pathlib.Path:
+    """Returns the Unix domain socket path for single-instance Snap IPC."""
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("SNAP_USER_DATA")
+    base = pathlib.Path(runtime_dir) if runtime_dir else pathlib.Path.home() / ".local" / "share" / "klipora"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "klipora-ipc.sock"
+
+
+def _try_activate_existing_instance(show_window: bool) -> bool:
+    """Pings an existing Snap instance over Unix socket; returns True if active."""
+    sock_path = _get_ipc_socket_path()
+    if not sock_path.exists():
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(1.0)
+            client.connect(str(sock_path))
+            client.sendall(b"SHOW\n" if show_window else b"PING\n")
+        return True
+    except OSError:
+        return False
+
+
 class ClipboardApp(Adw.Application):
     def __init__(self):
+        flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE | (
+            Gio.ApplicationFlags.NON_UNIQUE
+            if _is_snap()
+            else Gio.ApplicationFlags.DEFAULT_FLAGS
+        )
         super().__init__(
             application_id="com.kashyap.Klipora",
-            flags=Gio.ApplicationFlags.DEFAULT_FLAGS
-            | Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
+            flags=flags,
         )
         self.window = None
         self.database = ClipboardDatabase()
         self.monitor = None
         self.screenshot_monitor = None
         self.picker_service = None
+        self._ipc_socket: socket.socket | None = None
+        self._ipc_watch_id: int = 0
         self._is_held = False
         self._startup_failed = False
 
@@ -120,12 +156,47 @@ class ClipboardApp(Adw.Application):
         self.add_action(quit_action)
 
         # Handle SIGINT and SIGTERM gracefully
-        if GLibUnix:
+        if GLibUnix and hasattr(GLibUnix, "signal_add"):
             GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_signal)
             GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_signal)
         else:
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_signal)
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_signal)
+
+        if _is_snap():
+            self._start_ipc_server()
+
+    def _start_ipc_server(self) -> None:
+        """Starts a local Unix socket listener for single-instance activation inside Snap."""
+        sock_path = _get_ipc_socket_path()
+        try:
+            if sock_path.exists():
+                sock_path.unlink()
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.setblocking(False)
+            srv.listen(5)
+            self._ipc_socket = srv
+            self._ipc_watch_id = GLib.io_add_watch(
+                srv.fileno(),
+                GLib.IO_IN,
+                self._on_ipc_accept,
+            )
+        except Exception as e:
+            logger.warning("Could not start Snap IPC socket: %s", e)
+
+    def _on_ipc_accept(self, _fd: int, _condition: GLib.IOCondition) -> bool:
+        if not self._ipc_socket:
+            return False
+        try:
+            conn, _ = self._ipc_socket.accept()
+            with conn:
+                data = conn.recv(64)
+            if b"SHOW" in data:
+                GLib.idle_add(self.show_clipboard_history)
+        except Exception as e:
+            logger.debug("Snap IPC accept error: %s", e)
+        return True
 
     def do_activate(self):
         if self._startup_failed:
@@ -164,6 +235,19 @@ class ClipboardApp(Adw.Application):
 
     def do_shutdown(self):
         logger.info("Application shutting down...")
+        if self._ipc_watch_id:
+            GLib.source_remove(self._ipc_watch_id)
+            self._ipc_watch_id = 0
+        if self._ipc_socket:
+            try:
+                self._ipc_socket.close()
+            except Exception:
+                pass
+            self._ipc_socket = None
+            try:
+                _get_ipc_socket_path().unlink(missing_ok=True)
+            except Exception:
+                pass
         if self._is_held:
             self.release()
             self._is_held = False
@@ -184,6 +268,11 @@ def main():
     set_process_title("klipora")
     GLib.set_application_name("Klipora")
     GLib.set_prgname("com.kashyap.Klipora")
+    if _is_snap():
+        show_window = not any(arg in ("--background", "-b") for arg in sys.argv[1:])
+        if _try_activate_existing_instance(show_window):
+            print("Klipora is already running. Showing existing window.")
+            return 0
     app = ClipboardApp()
     app.register(None)
     if app.get_is_remote():

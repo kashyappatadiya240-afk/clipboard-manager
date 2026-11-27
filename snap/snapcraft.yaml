@@ -24,25 +24,12 @@ website: https://github.com/kashyappatadiya240-afk/clipboard-manager
 source-code: https://github.com/kashyappatadiya240-afk/clipboard-manager
 issues: https://github.com/kashyappatadiya240-afk/clipboard-manager/issues
 
-slots:
-  dbus-klipora:
-    interface: dbus
-    bus: session
-    name: com.kashyap.Klipora
-  dbus-klipora-picker:
-    interface: dbus
-    bus: session
-    name: com.kashyap.Klipora.Picker
-
 apps:
   klipora:
     command: bin/klipora
     extensions: [gnome]
     desktop: usr/share/applications/com.kashyap.Klipora.desktop
     common-id: com.kashyap.Klipora
-    slots:
-      - dbus-klipora
-      - dbus-klipora-picker
     environment:
       PYTHONPATH: $SNAP/usr/share/klipora:$SNAP/usr/lib/python3/dist-packages
     plugs:
