@@ -6,6 +6,7 @@
 
 **Native Clipboard History Manager for Ubuntu & GNOME**
 
+[![klipora](https://snapcraft.io/klipora/badge.svg)](https://snapcraft.io/klipora)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%20|%2024.04%20LTS-E95420?style=flat-square&logo=ubuntu&logoColor=white)](https://ubuntu.com)
 [![GTK4](https://img.shields.io/badge/GTK4-Libadwaita-3584E4?style=flat-square&logo=gnome&logoColor=white)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
@@ -21,23 +22,39 @@
 
 <br/>
 
+<a href="https://snapcraft.io/klipora">
+  <img alt="Get it from the Snap Store" src="https://snapcraft.io/en/dark/install.svg" />
+</a>
+
+<br/>
+
 [**Install**](#-installation) · [**Features**](#-features) · [**Usage**](#-usage) · [**Shortcuts**](#️-keyboard-shortcuts) · [**Troubleshooting**](#-troubleshooting)
 
 </div>
 
 ---
 
-## ⚡ One-Command Install
+## ⚡ Quick Install
 
-Open a terminal and run this single command on any Ubuntu machine:
+### From the Ubuntu App Center / Snap Store *(Recommended)*
+
+<a href="https://snapcraft.io/klipora">
+  <img alt="Get it from the Snap Store" src="https://snapcraft.io/en/dark/install.svg" />
+</a>
+
+Or install directly from any terminal:
+
+```bash
+sudo snap install klipora
+```
+
+### Via One-Command Script
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kashyappatadiya240-afk/clipboard-manager/main/install.sh | bash
 ```
 
-That's it. Klipora will be installed, running, and ready to use within seconds.
-
-> **To update** at any time, just run the same command again.
+> **To update** at any time, Snap updates automatically (or run `sudo snap refresh klipora`). If you used the script, run the same `curl` command again.
 
 ---
 
@@ -130,7 +147,21 @@ Follows your system dark/light theme using GTK4 and Libadwaita.
 
 ## 📦 Installation
 
-### ⚡ Option 1 — One-Command Install *(Recommended)*
+### 🟠 Option 1 — Snap Store / Ubuntu App Center *(Recommended)*
+
+Search for **Klipora** in the **Ubuntu App Center**, click the button below, or run:
+
+```bash
+sudo snap install klipora
+```
+
+<a href="https://snapcraft.io/klipora">
+  <img alt="Get it from the Snap Store" src="https://snapcraft.io/en/dark/install.svg" />
+</a>
+
+---
+
+### ⚡ Option 2 — One-Command Install Script
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kashyappatadiya240-afk/clipboard-manager/main/install.sh | bash
@@ -152,7 +183,7 @@ The installer handles everything automatically:
 
 ---
 
-### Option 2 — Manual Install from Source *(No root required)*
+### Option 3 — Manual Install from Source *(No root required)*
 
 ```bash
 git clone https://github.com/kashyappatadiya240-afk/clipboard-manager.git
