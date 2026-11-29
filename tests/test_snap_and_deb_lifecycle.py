@@ -1,23 +1,10 @@
 import pathlib
 
 import app as app_module
-from clipboard.autostart import ensure_autostart
 
 
-def test_ensure_autostart_skipped_in_snap(monkeypatch, tmp_path):
-    """Inside Snap, snapd daemon-scope: user manages autostart; no .desktop file is written."""
-    monkeypatch.setenv("SNAP", "/snap/klipora/current")
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.delenv("KLIPORA_NO_AUTOSTART", raising=False)
-
-    ensure_autostart()
-
-    autostart_entry = tmp_path / "autostart" / "com.kashyap.Klipora.desktop"
-    assert not autostart_entry.exists()
-
-
-def test_snap_foreground_mode_does_not_hold():
-    """In Snap foreground mode, ClipboardApp must not hold so closing exits cleanly."""
+def test_snap_foreground_mode_flag():
+    """ClipboardApp stores background_mode cleanly."""
     app = app_module.ClipboardApp(background_mode=False)
     assert app._background_mode is False
 

@@ -140,12 +140,9 @@ class ClipboardApp(Adw.Application):
         )
         self.picker_service.start()
 
-        # Hold application so it persists in the background when the launcher window hides.
-        # Inside Snap, only the background daemon holds; a foreground fallback exits on close
-        # so it never blocks Ubuntu App Center / snapd updates.
-        if not _is_snap() or self._background_mode:
-            self.hold()
-            self._is_held = True
+        # Hold application so it persists in the background when the launcher window hides
+        self.hold()
+        self._is_held = True
 
         # Register GNOME global keyboard shortcut (Super + V)
         register_global_shortcut()
@@ -167,7 +164,7 @@ class ClipboardApp(Adw.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_signal)
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_signal)
 
-        if _is_snap() and self._background_mode:
+        if _is_snap():
             self._start_ipc_server()
 
     def _start_ipc_server(self) -> None:
@@ -225,7 +222,6 @@ class ClipboardApp(Adw.Application):
                 application=self,
                 database=self.database,
                 monitor=self.monitor,
-                quit_on_close=(_is_snap() and not self._background_mode),
             )
         self.window.present_history()
 

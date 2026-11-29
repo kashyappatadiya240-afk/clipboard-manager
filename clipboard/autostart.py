@@ -49,10 +49,6 @@ def _system_autostart_exists() -> bool:
 
 def ensure_autostart() -> None:
     """Creates the autostart entry unless it already exists or is disabled."""
-    if os.environ.get("SNAP"):
-        logger.debug("Running inside Snap; autostart is managed by snapd user daemon")
-        return
-
     if os.environ.get("KLIPORA_NO_AUTOSTART") == "1":
         logger.debug("Autostart disabled via KLIPORA_NO_AUTOSTART")
         return
