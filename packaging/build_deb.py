@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build script for Klipora Debian (.deb) package."""
 
+import importlib.util
 import os
 import pathlib
 import shutil
@@ -8,8 +9,13 @@ import subprocess
 import sys
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT))
-from clipboard.__version__ import __version__  # noqa: E402
+_ver_spec = importlib.util.spec_from_file_location(
+    "klipora_version", PROJECT_ROOT / "clipboard" / "__version__.py"
+)
+_ver_mod = importlib.util.module_from_spec(_ver_spec)
+assert _ver_spec and _ver_spec.loader
+_ver_spec.loader.exec_module(_ver_mod)
+__version__ = _ver_mod.__version__
 
 DIST_DIR = pathlib.Path(os.environ.get("KLIPORA_DIST_DIR", PROJECT_ROOT / "dist"))
 BUILD_DIR = PROJECT_ROOT / "build" / "deb_pkg"
