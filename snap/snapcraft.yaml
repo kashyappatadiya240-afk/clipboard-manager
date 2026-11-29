@@ -1,6 +1,6 @@
 name: klipora
 title: Klipora
-version: "1.1.2"
+version: "1.1.3"
 summary: Local clipboard history manager for Ubuntu and GNOME
 description: |
   Klipora is a fast, lightweight, and native clipboard history manager
@@ -25,6 +25,23 @@ source-code: https://github.com/kashyappatadiya240-afk/clipboard-manager
 issues: https://github.com/kashyappatadiya240-afk/clipboard-manager/issues
 
 apps:
+  klipora-daemon:
+    command: bin/klipora --background
+    daemon: simple
+    daemon-scope: user
+    restart-condition: on-failure
+    restart-delay: 3s
+    extensions: [gnome]
+    environment:
+      PYTHONPATH: $SNAP/usr/share/klipora:$SNAP/usr/lib/python3/dist-packages
+    plugs:
+      - home
+      - gsettings
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
   klipora:
     command: bin/klipora
     extensions: [gnome]

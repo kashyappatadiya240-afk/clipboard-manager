@@ -22,12 +22,14 @@ class ClipboardWindow(Adw.ApplicationWindow):
         self,
         database: ClipboardDatabase,
         monitor: ClipboardMonitor | None = None,
+        quit_on_close: bool = False,
         *args,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self.database = database
         self.monitor = monitor
+        self._quit_on_close = quit_on_close
         self._items: list[ClipboardItem] = []
         self._rows: dict[int, ClipboardRow] = {}
         self._current_query: str = ""
@@ -233,7 +235,12 @@ class ClipboardWindow(Adw.ApplicationWindow):
             self.connect_monitor(self.monitor)
 
     def _on_close_request(self, window: Gtk.Window) -> bool:
-        """Hides the window instead of destroying it when closed."""
+        """Hides the window instead of destroying it, unless quit_on_close is enabled."""
+        if self._quit_on_close:
+            app = self.get_application()
+            if app is not None:
+                app.quit()
+            return False
         self.hide_window()
         return True
 

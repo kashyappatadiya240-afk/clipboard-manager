@@ -86,7 +86,7 @@ def _try_activate_existing_instance(show_window: bool) -> bool:
 
 
 class ClipboardApp(Adw.Application):
-    def __init__(self):
+    def __init__(self, background_mode: bool = False):
         flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE | (
             Gio.ApplicationFlags.NON_UNIQUE
             if _is_snap()
@@ -96,6 +96,7 @@ class ClipboardApp(Adw.Application):
             application_id="com.kashyap.Klipora",
             flags=flags,
         )
+        self._background_mode = background_mode
         self.window = None
         self.database = ClipboardDatabase()
         self.monitor = None
@@ -139,9 +140,12 @@ class ClipboardApp(Adw.Application):
         )
         self.picker_service.start()
 
-        # Hold application so it persists in the background when the launcher window hides
-        self.hold()
-        self._is_held = True
+        # Hold application so it persists in the background when the launcher window hides.
+        # Inside Snap, only the background daemon holds; a foreground fallback exits on close
+        # so it never blocks Ubuntu App Center / snapd updates.
+        if not _is_snap() or self._background_mode:
+            self.hold()
+            self._is_held = True
 
         # Register GNOME global keyboard shortcut (Super + V)
         register_global_shortcut()
@@ -163,7 +167,7 @@ class ClipboardApp(Adw.Application):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._on_signal)
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._on_signal)
 
-        if _is_snap():
+        if _is_snap() and self._background_mode:
             self._start_ipc_server()
 
     def _start_ipc_server(self) -> None:
@@ -221,6 +225,7 @@ class ClipboardApp(Adw.Application):
                 application=self,
                 database=self.database,
                 monitor=self.monitor,
+                quit_on_close=(_is_snap() and not self._background_mode),
             )
         self.window.present_history()
 
@@ -268,12 +273,12 @@ def main():
     set_process_title("klipora")
     GLib.set_application_name("Klipora")
     GLib.set_prgname("com.kashyap.Klipora")
+    background_mode = any(arg in ("--background", "-b") for arg in sys.argv[1:])
     if _is_snap():
-        show_window = not any(arg in ("--background", "-b") for arg in sys.argv[1:])
-        if _try_activate_existing_instance(show_window):
+        if _try_activate_existing_instance(not background_mode):
             print("Klipora is already running. Showing existing window.")
             return 0
-    app = ClipboardApp()
+    app = ClipboardApp(background_mode=background_mode)
     app.register(None)
     if app.get_is_remote():
         print("Klipora is already running. Showing existing window.")

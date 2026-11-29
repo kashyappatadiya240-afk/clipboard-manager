@@ -86,7 +86,22 @@ Description: Local clipboard history manager for Ubuntu and GNOME
 """
     (debian_dir / "control").write_text(control_content, encoding="utf-8")
 
-    # 4. Create DEBIAN/postinst and DEBIAN/postrm
+    # 4. Create DEBIAN/prerm, DEBIAN/postinst, and DEBIAN/postrm
+    prerm_content = """#!/bin/sh
+set -e
+
+if [ "$1" = "upgrade" ] || [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    if command -v pkill >/dev/null 2>&1; then
+        pkill -TERM -x klipora || true
+    fi
+fi
+
+exit 0
+"""
+    prerm_file = debian_dir / "prerm"
+    prerm_file.write_text(prerm_content, encoding="utf-8")
+    prerm_file.chmod(0o755)
+
     postinst_content = """#!/bin/sh
 set -e
 
