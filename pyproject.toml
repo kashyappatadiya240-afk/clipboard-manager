@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "klipora"
-version = "1.1.4"
+version = "1.1.5"
 description = "Modern, elegant, native clipboard manager for Ubuntu and GNOME desktops."
 readme = "README.md"
 requires-python = ">=3.10"

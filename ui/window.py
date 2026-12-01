@@ -261,6 +261,17 @@ class ClipboardWindow(Adw.ApplicationWindow):
             surface.focus(Gdk.CURRENT_TIME)
         self.focus_search_or_list()
 
+        # Non-blocking background sync so window presentation is instant and captures any missed items
+        def _deferred_sync():
+            app = self.get_application()
+            if app and hasattr(app, "screenshot_monitor") and app.screenshot_monitor:
+                app.screenshot_monitor.scan_recent_screenshots()
+            if self.monitor:
+                self.monitor.check_clipboard(force=True)
+            return False
+
+        GLib.idle_add(_deferred_sync)
+
     def _check_pending_recovery_warning(self) -> None:
         """Informs the user if a fresh database was created and prior records were unrecoverable."""
         if getattr(self, "_recovery_dialog_open", False):
@@ -327,17 +338,6 @@ class ClipboardWindow(Adw.ApplicationWindow):
             self._recovery_dialog_open = False
             self._recovery_dialog = None
             logger.warning("Failed to display recovery warning dialog: %s", e)
-
-        # Non-blocking background sync so window presentation is instant and silky smooth
-        def _deferred_sync():
-            app = self.get_application()
-            if app and hasattr(app, "screenshot_monitor") and app.screenshot_monitor:
-                app.screenshot_monitor.scan_recent_screenshots()
-            if self.monitor:
-                self.monitor.check_clipboard()
-            return False
-
-        GLib.idle_add(_deferred_sync)
 
     def focus_search_or_list(self) -> None:
         """Focuses the search entry and highlights the first visible history row."""

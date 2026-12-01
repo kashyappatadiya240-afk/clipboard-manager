@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.5] - 2026-12-01
+
+### Fixed
+- **Background Clipboard Monitor Resilience**: Prevented `ClipboardMonitor` from silently stopping on transient `GLib`/`Gdk` errors during screen lock, suspend/resume, or Wayland display resets; added automatic display re-attachment and startup retry when `Gdk.Display.get_default()` is not ready yet.
+- **Window Open Sync**: Fixed `_deferred_sync()` in `ClipboardWindow.present_history()` so opening the history window always triggers a fresh clipboard and screenshot sync.
+- **GNOME Shell Extension**: Fixed `_onClipboardOwnerChanged()` caching `_lastCopiedText` before `StoreTextRemote` succeeded, and added D-Bus proxy recovery on error.
+
+### Added
+- **Always-On Startup & Auto-Restart**: Added `systemd --user` service (`klipora.service`, `Restart=on-failure`) and D-Bus activation (`com.kashyap.Klipora.Picker.service`) across runtime `ensure_autostart()`, user installers, and `.deb` packaging, plus `autostart` in `snap/snapcraft.yaml` so Klipora starts automatically at device login.
+- **Community Feedback**: Added GitHub issue templates (`.github/ISSUE_TEMPLATE/`) for feedback, feature requests, and bug reports, plus feedback & star call-to-action in `README.md`.
+
+---
+
 ## [1.1.1] - 2026-10-26
 
 ### Added

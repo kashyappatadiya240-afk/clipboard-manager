@@ -25,6 +25,11 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.1.5" date="2026-12-01">
+      <description>
+        <p>Reliable always-on background clipboard tracking from login onward via systemd user service, D-Bus activation, Snap autostart, and resilient Wayland/GDK monitor recovery.</p>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-10-26">
       <description>
         <p>Hardened SQLite corruption recovery, POSIX advisory file locking, and multi-distribution Ubuntu packaging.</p>

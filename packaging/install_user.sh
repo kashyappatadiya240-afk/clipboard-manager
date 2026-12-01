@@ -86,12 +86,48 @@ if [ -d "$PROJECT_ROOT/resources/icons" ]; then
     cp -r "$PROJECT_ROOT/resources/icons"/* "$ICONS_DIR/"
 fi
 
-# 5. Install autostart entry so the clipboard monitor runs from login onward
+# 5. Install autostart entry, systemd user service, and D-Bus activation so the monitor runs from login onward
 AUTOSTART_DIR="$HOME/.config/autostart"
 mkdir -p "$AUTOSTART_DIR"
 sed "s|Exec=klipora|Exec=$BIN_DIR/klipora|" "$PROJECT_ROOT/resources/com.kashyap.Klipora.autostart.desktop" \
     > "$AUTOSTART_DIR/com.kashyap.Klipora.desktop"
 chmod 644 "$AUTOSTART_DIR/com.kashyap.Klipora.desktop"
+
+SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
+mkdir -p "$SYSTEMD_USER_DIR"
+cat << EOF > "$SYSTEMD_USER_DIR/klipora.service"
+[Unit]
+Description=Klipora Clipboard History Background Service
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=$BIN_DIR/klipora --background
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+chmod 644 "$SYSTEMD_USER_DIR/klipora.service"
+
+DBUS_SERVICE_DIR="$HOME/.local/share/dbus-1/services"
+mkdir -p "$DBUS_SERVICE_DIR"
+cat << EOF > "$DBUS_SERVICE_DIR/com.kashyap.Klipora.Picker.service"
+[D-BUS Service]
+Name=com.kashyap.Klipora.Picker
+Exec=$BIN_DIR/klipora --background
+EOF
+chmod 644 "$DBUS_SERVICE_DIR/com.kashyap.Klipora.Picker.service"
+
+REAL_HOME="$(getent passwd "$CURRENT_UID" 2>/dev/null | cut -d: -f6 || echo "")"
+if [ -n "$REAL_HOME" ] && [ "$HOME" = "$REAL_HOME" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user daemon-reload 2>/dev/null || true
+        systemctl --user enable --now klipora.service 2>/dev/null || true
+    fi
+fi
 
 # 6. Install GNOME Shell Extension
 EXT_DIR="$HOME/.local/share/gnome-shell/extensions/klipora@kashyap.com"
@@ -100,6 +136,9 @@ if [ -d "$PROJECT_ROOT/gnome-shell-extension" ]; then
     cp -r "$PROJECT_ROOT/gnome-shell-extension"/* "$EXT_DIR/"
     if which glib-compile-schemas >/dev/null 2>&1 && [ -d "$EXT_DIR/schemas" ]; then
         glib-compile-schemas "$EXT_DIR/schemas" || true
+    fi
+    if [ -n "$REAL_HOME" ] && [ "$HOME" = "$REAL_HOME" ] && command -v gnome-extensions >/dev/null 2>&1; then
+        gnome-extensions enable klipora@kashyap.com 2>/dev/null || true
     fi
 fi
 

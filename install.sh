@@ -284,12 +284,45 @@ if [[ -d "$SRC_DIR/resources/icons" ]]; then
     cp -r "$SRC_DIR/resources/icons/"* "$ICONS_DIR/"
 fi
 
-# 4e. Autostart entry
+# 4e. Autostart entry, systemd user service, and D-Bus activation
 if [[ -f "$SRC_DIR/resources/com.kashyap.Klipora.autostart.desktop" ]]; then
     sed "s|Exec=klipora|Exec=$BIN_DIR/klipora|g" \
         "$SRC_DIR/resources/com.kashyap.Klipora.autostart.desktop" \
         > "$AUTOSTART_DIR/com.kashyap.Klipora.desktop"
     chmod 644 "$AUTOSTART_DIR/com.kashyap.Klipora.desktop"
+fi
+
+SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
+mkdir -p "$SYSTEMD_USER_DIR"
+cat << EOF > "$SYSTEMD_USER_DIR/klipora.service"
+[Unit]
+Description=Klipora Clipboard History Background Service
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=$BIN_DIR/klipora --background
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
+EOF
+chmod 644 "$SYSTEMD_USER_DIR/klipora.service"
+
+DBUS_SERVICE_DIR="$HOME/.local/share/dbus-1/services"
+mkdir -p "$DBUS_SERVICE_DIR"
+cat << EOF > "$DBUS_SERVICE_DIR/com.kashyap.Klipora.Picker.service"
+[D-BUS Service]
+Name=com.kashyap.Klipora.Picker
+Exec=$BIN_DIR/klipora --background
+EOF
+chmod 644 "$DBUS_SERVICE_DIR/com.kashyap.Klipora.Picker.service"
+
+if command -v systemctl &>/dev/null && [[ -n "${XDG_RUNTIME_DIR:-}" ]] && [[ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]]; then
+    systemctl --user daemon-reload 2>/dev/null || true
+    systemctl --user enable --now klipora.service 2>/dev/null || true
 fi
 
 success "Klipora application files installed"

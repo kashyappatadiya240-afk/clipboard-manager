@@ -1,6 +1,6 @@
 name: klipora
 title: Klipora
-version: "1.1.4"
+version: "1.1.5"
 summary: Local clipboard history manager for Ubuntu and GNOME
 description: |
   Klipora is a fast, lightweight, and native clipboard history manager
@@ -27,6 +27,7 @@ issues: https://github.com/kashyappatadiya240-afk/clipboard-manager/issues
 apps:
   klipora:
     command: bin/klipora
+    autostart: com.kashyap.Klipora.autostart.desktop
     extensions: [gnome]
     desktop: usr/share/applications/com.kashyap.Klipora.desktop
     common-id: com.kashyap.Klipora
@@ -66,6 +67,7 @@ parts:
 
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/applications"
       cp resources/com.kashyap.Klipora.desktop "$CRAFT_PART_INSTALL/usr/share/applications/"
+      cp resources/com.kashyap.Klipora.autostart.desktop "$CRAFT_PART_INSTALL/usr/share/applications/"
 
       mkdir -p "$CRAFT_PART_INSTALL/usr/share/metainfo"
       cp resources/com.kashyap.Klipora.metainfo.xml "$CRAFT_PART_INSTALL/usr/share/metainfo/"

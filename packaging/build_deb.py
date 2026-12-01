@@ -191,7 +191,7 @@ exec /usr/bin/python3 /usr/share/klipora/app.py "$@"
     shutil.copy2(desktop_src, usr_share_desktop / "com.kashyap.Klipora.desktop")
     (usr_share_desktop / "com.kashyap.Klipora.desktop").chmod(0o644)
 
-    # System-wide autostart so the clipboard monitor runs from login onward
+    # System-wide autostart, systemd user service, and D-Bus activation so the monitor runs from login onward
     autostart_src = PROJECT_ROOT / "resources" / "com.kashyap.Klipora.autostart.desktop"
     autostart_dest = etc_xdg_autostart / "com.kashyap.Klipora.desktop"
     shutil.copy2(autostart_src, autostart_dest)
@@ -200,6 +200,40 @@ exec /usr/bin/python3 /usr/share/klipora/app.py "$@"
         encoding="utf-8",
     )
     autostart_dest.chmod(0o644)
+
+    usr_lib_systemd_user = BUILD_DIR / "usr" / "lib" / "systemd" / "user"
+    usr_lib_systemd_user.mkdir(parents=True, exist_ok=True)
+    systemd_unit = usr_lib_systemd_user / "klipora.service"
+    systemd_unit.write_text(
+        """[Unit]
+Description=Klipora Clipboard History Background Service
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/klipora --background
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
+""",
+        encoding="utf-8",
+    )
+    systemd_unit.chmod(0o644)
+
+    usr_share_dbus = BUILD_DIR / "usr" / "share" / "dbus-1" / "services"
+    usr_share_dbus.mkdir(parents=True, exist_ok=True)
+    dbus_service = usr_share_dbus / "com.kashyap.Klipora.Picker.service"
+    dbus_service.write_text(
+        """[D-BUS Service]
+Name=com.kashyap.Klipora.Picker
+Exec=/usr/bin/klipora --background
+""",
+        encoding="utf-8",
+    )
+    dbus_service.chmod(0o644)
 
     metainfo_src = PROJECT_ROOT / "resources" / "com.kashyap.Klipora.metainfo.xml"
     shutil.copy2(metainfo_src, usr_share_metainfo / "com.kashyap.Klipora.metainfo.xml")

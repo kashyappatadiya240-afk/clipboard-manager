@@ -27,8 +27,16 @@ rm -rf "$APP_DIR" "$HOME/.local/share/clipnova-app" "$HOME/.local/share/clipshel
 # 3. Remove desktop entries (current and legacy names from previous product names).
 rm -f "$DESKTOP_DIR/com.kashyap.Klipora.desktop" "$DESKTOP_DIR/com.kashyap.ClipNova.desktop" "$DESKTOP_DIR/com.kashyap.ClipShelf.desktop" "$DESKTOP_DIR/com.kashyap.UbuntuClipboard.desktop"
 
-# 4. Remove autostart entry so the monitor no longer starts at login.
+# 4. Remove autostart entry, systemd user service, and D-Bus activation service
 rm -f "$HOME/.config/autostart/com.kashyap.Klipora.desktop"
+REAL_HOME="$(getent passwd "$CURRENT_UID" 2>/dev/null | cut -d: -f6 || echo "")"
+if [ -n "$REAL_HOME" ] && [ "$HOME" = "$REAL_HOME" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user disable --now klipora.service 2>/dev/null || true
+    fi
+fi
+rm -f "$HOME/.config/systemd/user/klipora.service"
+rm -f "$HOME/.local/share/dbus-1/services/com.kashyap.Klipora.Picker.service"
 
 # 5. Remove icons (current and legacy icon IDs from previous product names).
 find "$ICONS_DIR" -name "com.kashyap.Klipora.*" -delete 2>/dev/null || true

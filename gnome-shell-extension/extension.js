@@ -367,11 +367,19 @@ export default class KliporaExtension extends Extension {
 
         clipboard.get_text(St.ClipboardType.CLIPBOARD, (cb, text) => {
             if (!text || !text.trim() || text === this._lastCopiedText) return;
-            this._lastCopiedText = text;
+            if (!this._proxy) {
+                this._initDBus();
+            }
             if (this._proxy) {
                 this._proxy.StoreTextRemote(text, (success, error) => {
                     if (error) {
                         console.error('[Klipora] StoreText error:', error);
+                        this._lastCopiedText = null;
+                        this._proxy = null;
+                        return;
+                    }
+                    if (success) {
+                        this._lastCopiedText = text;
                     }
                 });
             }

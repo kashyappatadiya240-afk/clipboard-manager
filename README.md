@@ -28,7 +28,11 @@
 
 <br/>
 
-[**Install**](#-installation) · [**Features**](#-features) · [**Usage**](#-usage) · [**Shortcuts**](#️-keyboard-shortcuts) · [**Troubleshooting**](#-troubleshooting)
+[**Install**](#-installation) · [**Features**](#-features) · [**Usage**](#-usage) · [**Shortcuts**](#️-keyboard-shortcuts) · [**Troubleshooting**](#-troubleshooting) · [**Feedback**](#-feedback--reviews)
+
+<br/>
+
+> **Enjoying Klipora?** Give the repo a **⭐ Star** on GitHub or [share quick feedback](https://github.com/kashyappatadiya240-afk/clipboard-manager/issues/new?template=feedback.md) — it helps others discover the app and shapes what gets built next!
 
 </div>
 
@@ -498,6 +502,17 @@ bash ~/.local/share/klipora-src/packaging/uninstall_user.sh
 ```bash
 sudo apt remove klipora
 ```
+
+---
+
+## 💬 Feedback & Reviews
+
+Like using Klipora? Here's how you can support the project and help make it better:
+
+- **⭐ Star this repository** on GitHub so more Ubuntu users can find it
+- **📝 Share feedback or request a feature** using the [Feedback](https://github.com/kashyappatadiya240-afk/clipboard-manager/issues/new?template=feedback.md) or [Feature Request](https://github.com/kashyappatadiya240-afk/clipboard-manager/issues/new?template=feature_request.md) templates
+- **🐛 Report a bug** via the [Bug Report](https://github.com/kashyappatadiya240-afk/clipboard-manager/issues/new?template=bug_report.md) template
+- **⭐ Rate & review in Ubuntu App Center / [Snap Store](https://snapcraft.io/klipora)** if you installed via Snap
 
 ---
 
